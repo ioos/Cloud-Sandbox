@@ -42,3 +42,5 @@ out.*
 terraform/deployment.info
 terraform/deployment_info.txt
 .venv/
+!terraform/gcp/.terraform.lock.hcl
+terraform/gcp/*.tfplan

@@ -1,6 +1,6 @@
-# IOOS Cloud Sandbox
+# NOS/IOOS Cloud Sandbox
 
-The IOOS Cloud Sandbox is a collaborative platform for running regional coastal models in the cloud.
+The NOS/IOOS Cloud Sandbox is a collaborative platform for running regional coastal models in the cloud.
 
 It provides repeatable configurations, model code and required libraries, input data, and analysis of model outputs. The Sandbox provisions Cloud HPC to aid in the development of services and models, and also supports running and validating models. The Sandbox is intended for use across industries and is inclusive to anyone who wants to develop, enhance, and run coastal models.
 
@@ -16,8 +16,8 @@ It provides repeatable configurations, model code and required libraries, input 
 ### Deployment options
 
 - **Self deployed/hosted**: Deploy using your own AWS cloud account
-- **IOOS hosted**: NOAA AWS Government Cloud – Lynker contract
-- **RPS hosted**: Isolated secure Virtual Private Cloud (VPC)
+- **NOS hosted**: NOAA AWS Government Cloud – Lynker contract
+- **Tetra Tech hosted**: Isolated secure Virtual Private Cloud (VPC)
 
 ### The Cloud Sandbox has been used to run:
 
@@ -41,6 +41,7 @@ It provides repeatable configurations, model code and required libraries, input 
 Comprehensive guides and instructions for provisioning, configuring, and executing workflows on the Cloud Sandbox:
 
 * **[Infrastructure Deployment Guide](DEPLOYMENT.md)**: Instructions for deploying and hosting a Cloud Sandbox instance on AWS using Terraform.
+* **[GCP Head Node Deployment Guide](GCP_DEPLOYMENT.md)**: Deploy a small Rocky Linux 10 head node on Google Cloud for manual sandbox setup and development.
 * **[Cloudflow Workflow System Overview](CLOUDFLOW.md)**: An architectural overview of the Cloudflow orchestration framework and Prefect server setup.
 * **[Prefect v3 Setup & Troubleshooting Guide](PREFECTV3.md)**: Configuration details for running the local Prefect v3 server in the background, persisting results, establishing SSH tunnels to the dashboard UI (`http://localhost:4200/dashboard`), and managing active flow runs via CLI.
 * **[Local Python Miniforge3 Installation Guide](LOCAL_PYTHON_MINIFORGE3_INSTALLATION_CLOUD_SANDBOX_INSTRUCTIONS.md)**: Step-by-step instructions for installing a isolated Miniforge3 package manager and compiling a Cloudflow-compatible Python environment under your personal directory on the EFS volume of a given head node.
@@ -74,7 +75,7 @@ The Cloud Sandbox uses [CloudFlow](CLOUDFLOW.md) to orchestrate the execution of
 
 ## Software Architecture 
 
-The Cloud Sandbox uses [Terraform](https://www.terraform.io/) to deploy resources to the cloud. The sandbox currently only supports the Amazon Web Services (AWS) cloud platform.
+The Cloud Sandbox uses [Terraform](https://www.terraform.io/) to deploy resources to the cloud. Automated cluster workflows currently support Amazon Web Services (AWS). A separate [Google Cloud head node deployment](GCP_DEPLOYMENT.md) provides a starting point for manually adapting the setup scripts; GCP worker provisioning is not yet implemented.
 
 - **Head Node**: The head node is the machine that runs the CloudFlow scheduler. Users can SSH into this machine to run CloudFlow tasks.
 - **Preconfigured AMI**: This Amazon Machine Image (AMI) contains all of the necessary code to run the model. This image will run on the worker nodes.
