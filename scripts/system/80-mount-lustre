@@ -1,0 +1,4 @@
+ALL ALL=(root) NOPASSWD: /usr/bin/mount ^-t lustre -o noatime,flock fs-[a-z0-9]+\.fsx\.[a-z0-9-]+\.amazonaws\.com@tcp:/[a-zA-Z0-9]+ /ptmp/[.a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$
+ALL ALL=(root) NOPASSWD: /usr/bin/chown ^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+ /ptmp/[.a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$
+ALL ALL=(root) NOPASSWD: /usr/bin/umount ^-fl /ptmp/[.a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$
+ALL ALL=(root) NOPASSWD: /usr/bin/mkdir ^-p /ptmp/[.a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$
