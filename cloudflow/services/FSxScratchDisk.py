@@ -112,7 +112,6 @@ class FSxScratchDisk(ScratchDisk):
             # Need FileSystemId': 'string',
             # we can get mountname from df
         
-            #result = subprocess.run(['df', '--output=source', '/ptmp'], encoding='utf-8', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             result = subprocess.run(['df', '--output=source', self.mountpath], encoding='utf-8', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             dfmountname = result.stdout.split()[1].split('/')[1]
             log.info(f"dfmountname: {dfmountname}")
@@ -224,9 +223,9 @@ class FSxScratchDisk(ScratchDisk):
                     log.info("Attempting to mount it locally...")
 
 
-                    log.info(f"sudo mount -t lustre -o noatime,flock {self.dnsname}@tcp:/{self.mountname} self.mountpath  ")
+                    log.info(f"Executing local mount command: sudo /usr/bin/mount -t lustre -o noatime,flock {self.dnsname}@tcp:/{self.mountname} self.mountpath")
                     # Note: Need to allow sudo mount for all users
-                    result = subprocess.run(['sudo', 'mount', '-t', 'lustre', '-o', 'noatime,flock', 
+                    result = subprocess.run(['sudo', '/usr/bin/mount', '-t', 'lustre', '-o', 'noatime,flock', 
                                             f'{self.dnsname}@tcp:/{self.mountname}', self.mountpath ],
                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
@@ -235,6 +234,7 @@ class FSxScratchDisk(ScratchDisk):
                         log.exception('error attempting to mount scratch disk ...')
                         raise Exception()
                     else:
+                        log.info(f"Executing chown command: sudo chown {self.username}:{self.username} self.mountpath")
                         # Note: sudoers privs need to be setup for users
                         result = subprocess.run(['sudo', 'chown', f'{self.username}:{self.username}', self.mountpath ],
                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -273,8 +273,8 @@ class FSxScratchDisk(ScratchDisk):
         try:
             # umount -f = force, -l = lazy
             # -f requires sudo
-            #result = subprocess.run(['umount', '-fl', self.mountpath ],
-            result = subprocess.run(['sudo', 'umount', '-fl', self.mountpath ],
+            log.info(f'Executing local unmount command: sudo /usr/bin/unmount -fl self.mountpath')
+            result = subprocess.run(['sudo', '/usr/bin/umount', '-fl', self.mountpath ],
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if result.returncode != 0:
                 print(result.stdout)
@@ -315,13 +315,15 @@ class FSxScratchDisk(ScratchDisk):
 
         # TODO: synchronization issue if two new jobs are started at the same time
         #       We need to make sure that the FSx disk is already spun up otherwise this will fail
-        log.debug(f"dnsname: {self.dnsname}, mountname: {self.mountname}, mountpath: {self.mountpath}")
+        log.info('Mounting FSx disk to remote hosts...')
+        log.info(f"dnsname: {self.dnsname}, mountname: {self.mountname}, mountpath: {self.mountpath}")
         for host in hosts:
             try:
             
                 subprocess.run(['ssh', host, 'mkdir', '-p', self.mountpath ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-                result = subprocess.run(['ssh', host, 'sudo', 'mount', '-t', 'lustre', '-o', 'noatime,flock', 
+                log.info(f'Executing remote mount command: ssh host sudo /usr/bin/mount -t lustre -o noatime,flock {self.dnsname}@tcp:/{self.mountname} self.mountpath')
+                result = subprocess.run(['ssh', host, 'sudo', '/usr/bin/mount', '-t', 'lustre', '-o', 'noatime,flock', 
                                         f'{self.dnsname}@tcp:/{self.mountname}', self.mountpath ],
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
