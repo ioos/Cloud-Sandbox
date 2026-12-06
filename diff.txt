@@ -1,0 +1,592 @@
+diff --git a/cloudflow/cluster/AWSCluster.py b/cloudflow/cluster/AWSCluster.py
+index 64f8ec3..f56a034 100644
+--- a/cloudflow/cluster/AWSCluster.py
++++ b/cloudflow/cluster/AWSCluster.py
+@@ -8,7 +8,7 @@ import logging
+ import math
+ import inspect
+ import getpass
+-
++import os
+ from pathlib import Path
+ 
+ import boto3
+@@ -26,6 +26,13 @@ import prefect
+ # from cloudflow.cluster import AWSHelper
+ from cloudflow.cluster import AWSHelper
+ from cloudflow.cluster.Cluster import Cluster
++from cloudflow.job.Job import Job
++
++# Import the FSX Lustre file system class
++from cloudflow.services.FSxScratchDisk import FSxScratchDisk
++
++# Import job tasks for FSX Lustre file system transfer
++from cloudflow.workflows import job_tasks as jtasks
+ 
+ __copyright__ = "Copyright © 2025 Tetra Tech, Inc. All rights reserved."
+ __license__ = "BSD 3-Clause"
+@@ -132,6 +139,9 @@ class AWSCluster(Cluster):
+ 
+     daskworker : Popen
+         a reference to the Dask worker process started on the cluster
++
++    fsx_lustre : int
++        An integer value indicating if user is requesting to allocate and mount the FSX Lustre file system. A value of 1 means yes, while a value of 0 means no.
+     """
+ 
+     def __init__(self, configfile):
+@@ -175,6 +185,9 @@ class AWSCluster(Cluster):
+         # Can add this to the cluster config if so desired - Lambda sweeper function can use it or some other hard value
+         self.minutes_max = 120
+         # self.hosts = ''
++        # Default FSx lustre option to keep off unless requested
++        self.fsx_lustre = 0
++        self.PTMP = ''
+ 
+         # Cached on-demand rate (USD/hr per node) fetched from the Pricing API
+         # during start().  Stored here so terminate() can compute the actual
+@@ -380,6 +393,15 @@ class AWSCluster(Cluster):
+                 'Defaulting to value of {self.vm_max_retries} number of retries.'
+             )
+ 
++        try:
++            self.fsx_lustre = cfDict['fsx_lustre']
++        except KeyError:
++            print(
++                f'Cluster configuration variable fsx_lustre was not specified by user. '
++                'Defaulting to value of {self.fsx_lustre} which implies that this cloudflow implementation will not mount a FSx Lustre file system for the simulation.'
++                'If a user wants to mount a FSx Lustre file system, then please include the fsx_lustre variable with a value of 1 in the cluster configuration file.'
++            )
++            
+         self.tags = self.memorable_tags(cfDict['tags'])
+         self.image_id = cfDict['image_id']
+         self.key_name = cfDict['key_name']
+@@ -387,6 +409,11 @@ class AWSCluster(Cluster):
+         self.subnet_id = cfDict['subnet_id']
+         self.placement_group = cfDict['placement_group']
+ 
++        # Construct FSx Lustre temporary directory
++        for tag in self.tags:
++            if tag["Key"] == "Name":
++                self.PTMP = os.path.join("/ptmp", os.getenv('USER'), str(tag["Value"]))
++
+         # Enforce DynamoDB table usage
+         if 'table_name' in cfDict:
+             self.table_name = cfDict['table_name']
+@@ -579,7 +606,7 @@ class AWSCluster(Cluster):
+                 batch.delete_item(Key={"instance-id": iid})
+ 
+  
+-    def start(self):
++    def start(self, job: Job):
+         """ Provision the configured cluster in the cloud.
+         """
+ 
+@@ -589,6 +616,12 @@ class AWSCluster(Cluster):
+         # see what the cluster will cost before any charges are incurred.
+         self._estimate_and_print_cost()
+ 
++        # Flag the FSX Lustre implementation to ensure Job class model directory
++        # attribute exists before spending money on querying resources
++        if self.fsx_lustre == 1 and not hasattr(job, 'MODEL_DIR'):
++            log.exception("FSx for Lustre enabled, but 'job.MODEL_DIR' is not defined to ensure we copy over the model setup to FSX Lustre file system.")
++            raise
++            
+         ec2 = boto3.resource('ec2', region_name=self.region)
+ 
+         instances = []
+@@ -697,18 +730,48 @@ class AWSCluster(Cluster):
+             inum += 1
+ 
+         if not (ready):
+-            self.terminate()
++            self.terminate(job)
+             raise Exception('Nodes did not start within time limit... terminating them...')
+ 
+         self.__start_time = time.time()
+ 
+         self.__save_instance_data(instances)
+ 
++        if self.fsx_lustre == 1:
++            # Assign the PTMP directory pathway constructed from the cluster configuration file
++            # that is tagged based on the job name
++            job.PTMP = self.PTMP
++            # Provision & Wait for FSx Lustre Storage after allocating EC2
++            try:
++                log.info("Initializing FSxScratchDisk before allocating EC2 nodes...")
++                self.scratch_disk = FSxScratchDisk(cluster=self)
++                self.scratch_disk.create()  # Handles creation and blocks until AVAILABLE locally
++                log.info(f"FSx Scratch Disk is ready at base path: {self.scratch_disk.mountpath}")
++            except Exception as e:
++                log.exception(f"FSx Scratch Disk setup failed: {e}")
++                self.terminate(job)
++                raise
++
++            # Remote Mount FSx onto All Compute Nodes
++            hosts = self.getHosts()
++            try:
++                log.info(f"Mounting FSx Scratch Disk ({self.scratch_disk.mountpath}) across worker hosts: {hosts}")
++                self.scratch_disk.remote_mount(hosts)
++                log.info("FSx Scratch Disk successfully mounted across all cluster nodes.")
++            except Exception as e:
++                log.exception(f"Failed to mount FSx Scratch Disk on remote nodes: {e}")
++                self.terminate(job)
++                raise
++
++            # Transfer EFS volume model directory setup to FSX Lustre file system
++            efs2ptmp = jtasks.efs2ptmp(job,self)   
++
++        
+         return
+ 
+ 
+ 
+-    def terminate(self):
++    def terminate(self, job: Job):
+         """ Shutdown and remove the EC2 Instances in this cluster.
+             Also terminates any associated Dask Worker and Scheduler processes.
+ 
+@@ -725,6 +788,22 @@ class AWSCluster(Cluster):
+         # Terminate any running dask scheduler
+         self.terminateDaskScheduler()
+ 
++        # Transfer Data & Clean up FSX for Lustre file system if allocated
++        if self.fsx_lustre == 1:
++            # Data staging/syncing from /ptmp back to EFS volume
++            ptmp2efs = jtasks.ptmp2efs(job,self) 
++            # Unmount the FSX Lustre scratch disk from the head node
++            try:
++                log.info("Unmounting and terminating FSX Lustre Scratch Disk from head node...")
++                self.scratch_disk.delete()
++            except Exception as e:
++                log.error(
++                    f"Error while deleting FSX Scratch Disk ({self.scratch_disk.mountpath}) from the head node: {e}\n"
++                    f"--> MANUAL ACTION REQUIRED: Please log into the head node and manually unmount the filesystem using:\n"
++                    f"    sudo umount -fl {self.scratch_disk.mountpath}\n"
++                    f"--> Also verify and delete the FSX file system ID ({self.scratch_disk.filesystemid}) in the AWS FSX Console if it remains."
++                )
++
+         log.info(f"Terminating instances: {self.instances}")
+ 
+         responses = []
+diff --git a/cloudflow/services/FSxScratchDisk.py b/cloudflow/services/FSxScratchDisk.py
+index 4657c40..c38d148 100644
+--- a/cloudflow/services/FSxScratchDisk.py
++++ b/cloudflow/services/FSxScratchDisk.py
+@@ -44,7 +44,7 @@ class FSxScratchDisk(ScratchDisk):
+             If there are no other user.files then the scratch disk can be unmounted and deleted
+     '''
+ 
+-    def __init__(self, cluster: Cluster, job: Job):
++    def __init__(self, cluster: Cluster):
+         """ Constructor """
+ 
+         self.mountname: str = None
+@@ -59,7 +59,7 @@ class FSxScratchDisk(ScratchDisk):
+         self.sg_ids = cluster.sg_ids
+         self.subnet_id = cluster.subnet_id
+         self.region = cluster.region
+-        self.mountpath = job.PTMP
++        self.mountpath = cluster.PTMP
+ 
+         self.username = os.environ.get('USER')
+ 
+@@ -112,10 +112,9 @@ class FSxScratchDisk(ScratchDisk):
+             # Need FileSystemId': 'string',
+             # we can get mountname from df
+         
+-            #result = subprocess.run(['df', '--output=source', '/ptmp'], encoding='utf-8', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+             result = subprocess.run(['df', '--output=source', self.mountpath], encoding='utf-8', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+             dfmountname = result.stdout.split()[1].split('/')[1]
+-            log.debug(f"dfmountname: {dfmountname}")
++            log.info(f"dfmountname: {dfmountname}")
+ 
+             # search existing FileSystems list for mountname
+             filesystems = client.describe_file_systems()['FileSystems']
+@@ -143,10 +142,11 @@ class FSxScratchDisk(ScratchDisk):
+             # We just created a lock for this, so lock count must be == 1 if we are the only one starting it
+             # The locks exist in case a batch of runs are started that are cofigured to use the same scratch mount path
+ 
+-            log.debug(f"Using boto3 to create FSx scratch: in get_lockount == 1")
++            log.info(f"Using boto3 to create FSx scratch: in get_lockount == 1")
+             
+             try:
+                 response = client.create_file_system(
++                    FileSystemTypeVersion='2.15',
+                     FileSystemType='LUSTRE',
+                     StorageCapacity=self.capacity,
+                     SubnetIds=[ self.subnet_id ],
+@@ -161,7 +161,7 @@ class FSxScratchDisk(ScratchDisk):
+                 self.filesystemid = response['FileSystem']['FileSystemId']
+                 self.dnsname = response['FileSystem']['DNSName']
+                 self.mountname = response['FileSystem']['LustreConfiguration']['MountName']
+-                log.debug(f"filesystemid: {self.filesystemid}, dnsname: {self.dnsname}, mountname: {self.mountname}")
++                log.info(f"filesystemid: {self.filesystemid}, dnsname: {self.dnsname}, mountname: {self.mountname}")
+ 
+             except ClientError as e:
+                 log.exception('ClientError exception in create FSx mount' + str(e))
+@@ -179,7 +179,7 @@ class FSxScratchDisk(ScratchDisk):
+             log.info("FSx drive creation in progress...")
+ 
+             # TODO: wait for scratch to become available here instead of in __mount
+-            log.debug(f"Attempting to mount scratch ...")
++            log.info(f"Attempting to mount scratch ...")
+             # Now mount it
+             self.__mount()
+         return
+@@ -223,17 +223,18 @@ class FSxScratchDisk(ScratchDisk):
+                     log.info("Attempting to mount it locally...")
+ 
+ 
+-                    log.debug(f"sudo mount -t lustre -o noatime,flock {self.dnsname}@tcp:/{self.mountname} self.mountpath  ")
++                    log.info(f"Executing local mount command: sudo /usr/bin/mount -t lustre -o noatime,flock {self.dnsname}@tcp:/{self.mountname} self.mountpath")
+                     # Note: Need to allow sudo mount for all users
+-                    result = subprocess.run(['sudo', 'mount', '-t', 'lustre', '-o', 'noatime,flock', 
++                    result = subprocess.run(['sudo', '/usr/bin/mount', '-t', 'lustre', '-o', 'noatime,flock', 
+                                             f'{self.dnsname}@tcp:/{self.mountname}', self.mountpath ],
+                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+ 
+                     if result.returncode != 0:
+-                        log.debug(result.stdout)
++                        log.info(result.stdout)
+                         log.exception('error attempting to mount scratch disk ...')
+                         raise Exception()
+                     else:
++                        log.info(f"Executing chown command: sudo chown {self.username}:{self.username} self.mountpath")
+                         # Note: sudoers privs need to be setup for users
+                         result = subprocess.run(['sudo', 'chown', f'{self.username}:{self.username}', self.mountpath ],
+                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+@@ -255,8 +256,8 @@ class FSxScratchDisk(ScratchDisk):
+     def delete(self):
+         """ Delete this FSx disk """
+ 
+-        log.debug(f'Attempting to delete FSx disk at {self.mountpath}')
+-        log.debug(f'This processes lockid: {self.lockid}')
++        log.info(f'Attempting to delete FSx disk at {self.mountpath}')
++        log.info(f'This processes lockid: {self.lockid}')
+ 
+         # Remove the lock for this incantation
+         ScratchDiskModule.removelock(self.mountpath, self.lockid)
+@@ -272,8 +273,8 @@ class FSxScratchDisk(ScratchDisk):
+         try:
+             # umount -f = force, -l = lazy
+             # -f requires sudo
+-            #result = subprocess.run(['umount', '-fl', self.mountpath ],
+-            result = subprocess.run(['sudo', 'umount', '-fl', self.mountpath ],
++            log.info(f'Executing local unmount command: sudo /usr/bin/unmount -fl self.mountpath')
++            result = subprocess.run(['sudo', '/usr/bin/umount', '-fl', self.mountpath ],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+             if result.returncode != 0:
+                 print(result.stdout)
+@@ -314,13 +315,15 @@ class FSxScratchDisk(ScratchDisk):
+ 
+         # TODO: synchronization issue if two new jobs are started at the same time
+         #       We need to make sure that the FSx disk is already spun up otherwise this will fail
+-        log.debug(f"dnsname: {self.dnsname}, mountname: {self.mountname}, mountpath: {self.mountpath}")
++        log.info('Mounting FSx disk to remote hosts...')
++        log.info(f"dnsname: {self.dnsname}, mountname: {self.mountname}, mountpath: {self.mountpath}")
+         for host in hosts:
+             try:
+             
+                 subprocess.run(['ssh', host, 'mkdir', '-p', self.mountpath ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+ 
+-                result = subprocess.run(['ssh', host, 'sudo', 'mount', '-t', 'lustre', '-o', 'noatime,flock', 
++                log.info(f'Executing remote mount command: ssh host sudo /usr/bin/mount -t lustre -o noatime,flock {self.dnsname}@tcp:/{self.mountname} self.mountpath')
++                result = subprocess.run(['ssh', host, 'sudo', '/usr/bin/mount', '-t', 'lustre', '-o', 'noatime,flock', 
+                                         f'{self.dnsname}@tcp:/{self.mountname}', self.mountpath ],
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+ 
+diff --git a/cloudflow/workflows/cluster_tasks.py b/cloudflow/workflows/cluster_tasks.py
+index b7d5385..be0af3f 100644
+--- a/cloudflow/workflows/cluster_tasks.py
++++ b/cloudflow/workflows/cluster_tasks.py
+@@ -60,18 +60,19 @@ def cluster_init(config) -> Cluster:
+ 
+ # cluster
+ @task
+-def cluster_start(cluster):
++def cluster_start(cluster, job):
+     """ Start the cluster
+ 
+     Parameters
+     ----------
+     cluster : Cluster
+ 
++    job : Job
+     """
+     log.info('Starting ' + str(cluster.nodeCount) + ' instances ...')
+     log.info('Waiting for nodes to start ...')
+     try:
+-        cluster.start()
++        cluster.start(job)
+     except Exception as e:
+         log.exception('In driver: Exception while creating nodes :' + str(e))
+         raise Exception()
+@@ -83,15 +84,17 @@ def cluster_start(cluster):
+ 
+ # cluster
+ @task
+-def cluster_terminate(cluster):
++def cluster_terminate(cluster, job):
+     """ Terminate the cluster
+ 
+     Parameters
+     ----------
+     cluster : Cluster
++
++    job : Job
+     """
+ 
+-    responses = cluster.terminate()
++    responses = cluster.terminate(job)
+     # Just check the state
+     log.info('Responses from terminate: ')
+     for response in responses:
+diff --git a/cloudflow/workflows/experiment_launcher.sh b/cloudflow/workflows/experiment_launcher.sh
+index a926e26..09f7839 100755
+--- a/cloudflow/workflows/experiment_launcher.sh
++++ b/cloudflow/workflows/experiment_launcher.sh
+@@ -102,13 +102,13 @@ elif [ $impi -eq 1 ]; then
+   # Slice up SCHISM tasks between OpenMP and MPI protocols to 
+   # optimize memory allocation for the slave ranks. This method
+   # will allow the hpc node instances to work with large SCHISM
+-  # meshes. For smaller meshes, consider revising $SCHISM_ntasks
+-  # and $SCHISM_NPROCS to just both be equal to $NPROCS
+-  elif [[ "$JOBTYPE" == "schism_experiment" && "$APP" == "basic" ]]; then
+-    export SCHISM_ntasks=70
+-    export OMP_NUM_THREADS=1
+-    export SCHISM_NPROCS=$((SCHISM_ntasks*(NPROCS/96)))
+-    export MPIOPTS="-launcher ssh -hosts $HOSTS -np $SCHISM_NPROCS -ppn $SCHISM_ntasks"
++  # meshes. Uncomment the section below if you're having this issue
++  # on hpc6a instances or ones similar with more constrained RAM.
++  #elif [[ "$JOBTYPE" == "schism_experiment" && "$APP" == "basic" ]]; then
++  #  export SCHISM_ntasks=70
++  #  export OMP_NUM_THREADS=1
++  #  export SCHISM_NPROCS=$((SCHISM_ntasks*(NPROCS/96)))
++  #  export MPIOPTS="-launcher ssh -hosts $HOSTS -np $SCHISM_NPROCS -ppn $SCHISM_ntasks"
+   else
+     export MPIOPTS="-launcher ssh -hosts $HOSTS -np $NPROCS -ppn $PPN"
+   fi
+diff --git a/cloudflow/workflows/flows.py b/cloudflow/workflows/flows.py
+index 7ff3640..21b1470 100644
+--- a/cloudflow/workflows/flows.py
++++ b/cloudflow/workflows/flows.py
+@@ -71,7 +71,7 @@ def simple_experiment_flow(conf, jobfile):
+ 
+     # Start the cluster
+     try:
+-        ctasks.cluster_start(cluster)
++        ctasks.cluster_start(cluster, expjob)
+     except Exception as e:
+         log.exception('cluster_start failed')
+         raise
+@@ -83,7 +83,7 @@ def simple_experiment_flow(conf, jobfile):
+         log.exception('simple_run failed')
+ 
+     # Terminate the cluster nodes
+-    ctasks.cluster_terminate(cluster)
++    ctasks.cluster_terminate(cluster, expjob)
+ 
+     
+ 
+@@ -128,7 +128,7 @@ def multi_hindcast_flow(conf, jobfile, sshuser=None):
+ 
+     # Start the cluster
+     try:
+-        ctasks.cluster_start(cluster)
++        ctasks.cluster_start(cluster, job)
+     except Exception as e:
+         log.exception('cluster_start failed')
+         raise
+@@ -144,7 +144,7 @@ def multi_hindcast_flow(conf, jobfile, sshuser=None):
+         log.exception('forecast_run failed')
+ 
+     # Terminate the cluster nodes
+-    ctasks.cluster_terminate(cluster)
++    ctasks.cluster_terminate(cluster, job)
+ 
+     # Copy the results to /com (liveocean does not run in ptmp currently)
+     #jtasks.ptmp2com(job)
+@@ -201,7 +201,7 @@ def fcst_flow(fcstconf, fcstjobfile, sshuser=None):
+ 
+     # Start the cluster
+     try:
+-      ctasks.cluster_start(cluster)
++      ctasks.cluster_start(cluster, fcstjob)
+     except Exception as e:
+       log.exception('cluster_start failed')
+       raise
+@@ -213,7 +213,7 @@ def fcst_flow(fcstconf, fcstjobfile, sshuser=None):
+       log.exception('forecast_run failed')
+ 
+     # Terminate the cluster nodes
+-    ctasks.cluster_terminate(cluster)
++    ctasks.cluster_terminate(cluster, fcstjob)
+ 
+ 
+ 
+@@ -253,7 +253,7 @@ def ufs_flow(ufsconf, ufsjobfile):
+         # Start the cluster
+         cluster_started = False
+         try:
+-            ctasks.cluster_start(cluster)
++            ctasks.cluster_start(cluster, ufsjob)
+             cluster_started = True
+         except Exception as e:
+             log.exception('cluster_start failed')
+@@ -272,7 +272,7 @@ def ufs_flow(ufsconf, ufsjobfile):
+         
+ 
+         # Terminate the cluster nodes
+-        ctasks.cluster_terminate(cluster)
++        ctasks.cluster_terminate(cluster, ufsjob)
+ 
+ 
+ 
+@@ -295,7 +295,7 @@ def python_experiment_dask_flow(conf, jobfile):
+ 
+     # Start the machine
+     try:
+-        ctasks.cluster_start(cluster)
++        ctasks.cluster_start(cluster, python_job)
+     except Exception as e:
+         log.exception('cluster_start failed')
+         raise
+@@ -322,7 +322,7 @@ def python_experiment_dask_flow(conf, jobfile):
+         log.exception('dask_client_close failed, likely due to nonexistent processes')
+ 
+     # Terminate the AWS resources allocated for dask job
+-    ctasks.cluster_terminate(cluster)
++    ctasks.cluster_terminate(cluster, python_job)
+ 
+ 
+ 
+@@ -362,7 +362,7 @@ def experiment_flow(conf, jobfile):
+         
+     # Start the cluster
+     try:
+-        ctasks.cluster_start(cluster)
++        ctasks.cluster_start(cluster, experiment_job)
+     except Exception as e:
+         log.exception('cluster_start failed')
+         raise
+@@ -374,7 +374,7 @@ def experiment_flow(conf, jobfile):
+         log.exception('experiment_run failed')
+ 
+     # Terminate the cluster nodes
+-    ctasks.cluster_terminate(cluster)
++    ctasks.cluster_terminate(cluster, experiment_job)
+ 
+ 
+ 
+diff --git a/cloudflow/workflows/job_tasks.py b/cloudflow/workflows/job_tasks.py
+index 50cdab2..8f535ee 100644
+--- a/cloudflow/workflows/job_tasks.py
++++ b/cloudflow/workflows/job_tasks.py
+@@ -18,6 +18,7 @@ if os.path.abspath('..') not in sys.path:
+ curdir = os.path.dirname(os.path.abspath(__file__))
+ 
+ from cloudflow.job.Job import Job
++from cloudflow.cluster.Cluster import Cluster
+ from cloudflow.plotting import plot_roms
+ 
+ from cloudflow.plotting import plot_fvcom
+@@ -185,7 +186,60 @@ def ptmp2com(job: Job):
+ 
+     return
+ 
++@task
++def efs2ptmp(job: Job, cluster: Cluster):
++    """ Transfer completed run from EFS volume to FSX Lustre scratch disk
++
++    Parameters
++    ----------
++    job : Job
++        The Job object with the MODEL_DIR attribute set.
++
++    cluster : Cluster
++        The Job object with the PTMP attribute set.
++    """
++
++    log.info(f"Copying {job.MODEL_DIR} model run directory to {cluster.PTMP} FSX Lustre scratch directory")
++
++    try:
++        cmd = f'rsync -ahP {job.MODEL_DIR}/* {job.PTMP}/'
++        result = subprocess.run(cmd, universal_newlines=True, shell=True,
++                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
++        if result.returncode != 0:
++            log.error(result.stdout)
++            log.error(f'Error copying model directory {job.MODEL_DIR} to the FSX Lustre scratch directory {job.PTMP}')
++    except Exception as e:
++        log.exception(result.stdout)
++        log.exception(f'Exception copying model directory {job.MODEL_DIR} to the FSX Lustre scratch directory {job.PTMP}')
++        raise
+ 
++@task
++def ptmp2efs(job: Job, cluster: Cluster):
++    """ Transfer completed run from FSX Lustre scratch disk to EFS volume
++
++    Parameters
++    ----------
++    job : Job
++        The Job object with the MODEL_DIR attribute set.
++
++    cluster : Cluster
++        The Job object with the PTMP attribute set.
++    """
++
++    log.info(f"Copying {cluster.PTMP} FSX Lustre scratch directory output to {job.MODEL_DIR} model run directory")
++
++    try:
++        cmd = f"rsync -ahP --no-g --no-o --no-p --no-t --ignore-existing {cluster.PTMP.rstrip('/')}/ {job.MODEL_DIR.rstrip('/')}/"
++        result = subprocess.run(cmd, universal_newlines=True, shell=True,
++                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
++        if result.returncode != 0:
++            log.error(result.stdout)
++            log.error(f'Error copying FSX Lustre scratch directory output in {job.PTMP} to the EFS model directory {job.MODEL_DIR}')
++    except Exception as e:
++        log.exception(result.stdout)
++        log.exception(f'Exception FSX Lustre scratch directory output in {job.PTMP} to the EFS model directory {job.MODEL_DIR}')
++        raise
++		
+ @task
+ def baseline_from_Job(job: Job):
+     """ Provides a list of the verification files that match the parameters provided by the Job object
+diff --git a/cloudflow/workflows/tasks.py b/cloudflow/workflows/tasks.py
+index 7e340de..8b4b4b2 100644
+--- a/cloudflow/workflows/tasks.py
++++ b/cloudflow/workflows/tasks.py
+@@ -840,6 +840,12 @@ def experiment_run(cluster: Cluster, job: Job):
+         # class variable is required
+         MODEL_DIR = job.MODEL_DIR
+ 
++    # If user leverages FSX Lustre file system implementation
++    # then dynamically switch their model directory here
++    # to the PTMP user prescribe model directory
++    if cluster.fsx_lustre == 1:
++        MODEL_DIR = cluster.PTMP
++
+     # experiment shell launcher script
+     runscript = f"{curdir}/experiment_launcher.sh"
+     print(f'runscript: {runscript}')
+diff --git a/scripts/install_fsxdriver.sh b/scripts/install_fsxdriver.sh
+index 8877b8a..cd6dd62 100755
+--- a/scripts/install_fsxdriver.sh
++++ b/scripts/install_fsxdriver.sh
+@@ -37,3 +37,6 @@ yum install -y kmod-lustre-client lustre-client
+ #ami_name="IOOS-Cloud-Sandbox-${now}"
+ 
+ 
++
++sudo cp system/80-mount-lustre /etc/sudoers.d/80-mount-lustre
++
+diff --git a/scripts/system/80-mount-lustre b/scripts/system/80-mount-lustre
+new file mode 100644
+index 0000000..892fc4a
+--- /dev/null
++++ b/scripts/system/80-mount-lustre
+@@ -0,0 +1,4 @@
++ALL ALL=(root) NOPASSWD: /usr/bin/mount ^-t lustre -o noatime,flock fs-[a-z0-9]+\.fsx\.[a-z0-9-]+\.amazonaws\.com@tcp:/[a-zA-Z0-9]+ /ptmp/[.a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$
++ALL ALL=(root) NOPASSWD: /usr/bin/chown ^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+ /ptmp/[.a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$
++ALL ALL=(root) NOPASSWD: /usr/bin/umount ^-fl /ptmp/[.a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$
++ALL ALL=(root) NOPASSWD: /usr/bin/mkdir ^-p /ptmp/[.a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+/?$
