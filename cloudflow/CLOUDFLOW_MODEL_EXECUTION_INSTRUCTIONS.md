@@ -37,8 +37,8 @@ aws s3 cp s3://ioos-transfers/your_model_setup ./your_model_setup --recursive --
 git clone https://github.com/ioos/Cloud-Sandbox.git
 ```
 
-> **Note:** If you do not have a working Python environment set up for Cloudflow, follow the **Python Miniforge3 Installation** directives on the main [Cloud-Sandbox Repository]([https://github.com/ioos/Cloud-Sandbox.git](https://github.com/ioos/Cloud-Sandbox/blob/main/LOCAL_PYTHON_MINIFORGE3_INSTALLATION_CLOUD_SANDBOX_INSTRUCTIONS.md)).
-
+> **Prerequisite:** If you have not yet created your personal `cloudflow` Python environment on the EFS volume, please follow the step-by-step instructions in the **[Local Python Miniforge3 Installation Guide](https://github.com/ioos/Cloud-Sandbox/blob/main/LOCAL_PYTHON_MINIFORGE3_INSTALLATION_CLOUD_SANDBOX_INSTRUCTIONS.md)** before proceeding.
+> 
 ---
 
 ## 3. Module Environment & Model Compilation
@@ -64,13 +64,13 @@ export FC=mpiifx
 
 ## 4. Cloudflow Execution Setup
 
-Navigate to the Cloudflow package directory and bind your custom Python environment.
+Navigate to the Cloudflow package directory and bind your personal `cloudflow` Python environment previously installed in Step #2
 
 ```bash
-cd /save/jason.ducker/Cloud-Sandbox/cloudflow/
+cd /save/$USER/Cloud-Sandbox/cloudflow/
 
 # Update the hashbang line in workflow_main.py to point to your Python executable
-sed -i 's|#!/usr/bin/env -S python3 -u|#!/usr/bin/env /save/jason.ducker/miniforge3/envs/cloudflow/bin/python|' workflows/workflow_main.py
+sed -i 's|#!/usr/bin/env -S python3 -u|#!/usr/bin/env /save/'"$USER"'/miniforge3/envs/cloudflow/bin/python|' workflows/workflow_main.py
 ```
 
 ### Configure Model Job Specifications
@@ -188,8 +188,8 @@ fi
 If no active server is detected, start and configure it:
 
 ```bash
-/save/jason.ducker/miniforge3/envs/cloudflow/bin/prefect server start --background
-/save/jason.ducker/miniforge3/envs/cloudflow/bin/prefect config set PREFECT_API_URL=http://127.0.0.1:4200/api
+/save/$USER/miniforge3/envs/cloudflow/bin/prefect server start --background
+/save/$USER/miniforge3/envs/cloudflow/bin/prefect config set PREFECT_API_URL=http://127.0.0.1:4200/api
 ```
 
 ### Submit and Monitor the Job
