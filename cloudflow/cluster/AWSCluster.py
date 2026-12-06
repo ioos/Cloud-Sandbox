@@ -8,7 +8,7 @@ import logging
 import math
 import inspect
 import getpass
-
+import os
 from pathlib import Path
 
 import boto3
@@ -26,6 +26,13 @@ import prefect
 # from cloudflow.cluster import AWSHelper
 from cloudflow.cluster import AWSHelper
 from cloudflow.cluster.Cluster import Cluster
+from cloudflow.job.Job import Job
+
+# Import the FSX Lustre file system class
+from cloudflow.services.FSxScratchDisk import FSxScratchDisk
+
+# Import job tasks for FSX Lustre file system transfer
+from cloudflow.workflows import job_tasks as jtasks
 
 __copyright__ = "Copyright © 2025 Tetra Tech, Inc. All rights reserved."
 __license__ = "BSD 3-Clause"
@@ -132,6 +139,9 @@ class AWSCluster(Cluster):
 
     daskworker : Popen
         a reference to the Dask worker process started on the cluster
+
+    fsx_lustre : int
+        An integer value indicating if user is requesting to allocate and mount the FSX Lustre file system. A value of 1 means yes, while a value of 0 means no.
     """
 
     def __init__(self, configfile):
@@ -175,6 +185,9 @@ class AWSCluster(Cluster):
         # Can add this to the cluster config if so desired - Lambda sweeper function can use it or some other hard value
         self.minutes_max = 120
         # self.hosts = ''
+        # Default FSx lustre option to keep off unless requested
+        self.fsx_lustre = 0
+        self.PTMP = ''
 
         # Cached on-demand rate (USD/hr per node) fetched from the Pricing API
         # during start().  Stored here so terminate() can compute the actual
@@ -380,12 +393,26 @@ class AWSCluster(Cluster):
                 'Defaulting to value of {self.vm_max_retries} number of retries.'
             )
 
+        try:
+            self.fsx_lustre = cfDict['fsx_lustre']
+        except KeyError:
+            print(
+                f'Cluster configuration variable fsx_lustre was not specified by user. '
+                'Defaulting to value of {self.fsx_lustre} which implies that this cloudflow implementation will not mount a FSx Lustre file system for the simulation.'
+                'If a user wants to mount a FSx Lustre file system, then please include the fsx_lustre variable with a value of 1 in the cluster configuration file.'
+            )
+            
         self.tags = self.memorable_tags(cfDict['tags'])
         self.image_id = cfDict['image_id']
         self.key_name = cfDict['key_name']
         self.sg_ids = cfDict['sg_ids']
         self.subnet_id = cfDict['subnet_id']
         self.placement_group = cfDict['placement_group']
+
+        # Construct FSx Lustre temporary directory
+        for tag in self.tags:
+            if tag["Key"] == "Name":
+                self.PTMP = os.path.join("/ptmp", os.getenv('USER'), str(tag["Value"]))
 
         # Enforce DynamoDB table usage
         if 'table_name' in cfDict:
@@ -579,7 +606,7 @@ class AWSCluster(Cluster):
                 batch.delete_item(Key={"instance-id": iid})
 
  
-    def start(self):
+    def start(self, job: Job):
         """ Provision the configured cluster in the cloud.
         """
 
@@ -589,6 +616,12 @@ class AWSCluster(Cluster):
         # see what the cluster will cost before any charges are incurred.
         self._estimate_and_print_cost()
 
+        # Flag the FSX Lustre implementation to ensure Job class model directory
+        # attribute exists before spending money on querying resources
+        if self.fsx_lustre == 1 and not hasattr(job, 'MODEL_DIR'):
+            log.exception("FSx for Lustre enabled, but 'job.MODEL_DIR' is not defined to ensure we copy over the model setup to FSX Lustre file system.")
+            raise
+            
         ec2 = boto3.resource('ec2', region_name=self.region)
 
         instances = []
@@ -697,18 +730,48 @@ class AWSCluster(Cluster):
             inum += 1
 
         if not (ready):
-            self.terminate()
+            self.terminate(job)
             raise Exception('Nodes did not start within time limit... terminating them...')
 
         self.__start_time = time.time()
 
         self.__save_instance_data(instances)
 
+        if self.fsx_lustre == 1:
+            # Assign the PTMP directory pathway constructed from the cluster configuration file
+            # that is tagged based on the job name
+            job.PTMP = self.PTMP
+            # Provision & Wait for FSx Lustre Storage after allocating EC2
+            try:
+                log.info("Initializing FSxScratchDisk before allocating EC2 nodes...")
+                self.scratch_disk = FSxScratchDisk(cluster=self)
+                self.scratch_disk.create()  # Handles creation and blocks until AVAILABLE locally
+                log.info(f"FSx Scratch Disk is ready at base path: {self.scratch_disk.mountpath}")
+            except Exception as e:
+                log.exception(f"FSx Scratch Disk setup failed: {e}")
+                self.terminate(job)
+                raise
+
+            # Remote Mount FSx onto All Compute Nodes
+            hosts = self.getHosts()
+            try:
+                log.info(f"Mounting FSx Scratch Disk ({self.scratch_disk.mountpath}) across worker hosts: {hosts}")
+                self.scratch_disk.remote_mount(hosts)
+                log.info("FSx Scratch Disk successfully mounted across all cluster nodes.")
+            except Exception as e:
+                log.exception(f"Failed to mount FSx Scratch Disk on remote nodes: {e}")
+                self.terminate(job)
+                raise
+
+            # Transfer EFS volume model directory setup to FSX Lustre file system
+            efs2ptmp = jtasks.efs2ptmp(job,self)   
+
+        
         return
 
 
 
-    def terminate(self):
+    def terminate(self, job: Job):
         """ Shutdown and remove the EC2 Instances in this cluster.
             Also terminates any associated Dask Worker and Scheduler processes.
 
@@ -724,6 +787,22 @@ class AWSCluster(Cluster):
 
         # Terminate any running dask scheduler
         self.terminateDaskScheduler()
+
+        # Transfer Data & Clean up FSX for Lustre file system if allocated
+        if self.fsx_lustre == 1:
+            # Data staging/syncing from /ptmp back to EFS volume
+            ptmp2efs = jtasks.ptmp2efs(job,self) 
+            # Unmount the FSX Lustre scratch disk from the head node
+            try:
+                log.info("Unmounting and terminating FSX Lustre Scratch Disk from head node...")
+                self.scratch_disk.delete()
+            except Exception as e:
+                log.error(
+                    f"Error while deleting FSX Scratch Disk ({self.scratch_disk.mountpath}) from the head node: {e}\n"
+                    f"--> MANUAL ACTION REQUIRED: Please log into the head node and manually unmount the filesystem using:\n"
+                    f"    sudo umount -fl {self.scratch_disk.mountpath}\n"
+                    f"--> Also verify and delete the FSX file system ID ({self.scratch_disk.filesystemid}) in the AWS FSX Console if it remains."
+                )
 
         log.info(f"Terminating instances: {self.instances}")
 

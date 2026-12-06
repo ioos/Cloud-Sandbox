@@ -44,7 +44,7 @@ class FSxScratchDisk(ScratchDisk):
             If there are no other user.files then the scratch disk can be unmounted and deleted
     '''
 
-    def __init__(self, cluster: Cluster, job: Job):
+    def __init__(self, cluster: Cluster):
         """ Constructor """
 
         self.mountname: str = None
@@ -59,7 +59,7 @@ class FSxScratchDisk(ScratchDisk):
         self.sg_ids = cluster.sg_ids
         self.subnet_id = cluster.subnet_id
         self.region = cluster.region
-        self.mountpath = job.PTMP
+        self.mountpath = cluster.PTMP
 
         self.username = os.environ.get('USER')
 
@@ -112,10 +112,9 @@ class FSxScratchDisk(ScratchDisk):
             # Need FileSystemId': 'string',
             # we can get mountname from df
         
-            #result = subprocess.run(['df', '--output=source', '/ptmp'], encoding='utf-8', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             result = subprocess.run(['df', '--output=source', self.mountpath], encoding='utf-8', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             dfmountname = result.stdout.split()[1].split('/')[1]
-            log.debug(f"dfmountname: {dfmountname}")
+            log.info(f"dfmountname: {dfmountname}")
 
             # search existing FileSystems list for mountname
             filesystems = client.describe_file_systems()['FileSystems']
@@ -143,10 +142,11 @@ class FSxScratchDisk(ScratchDisk):
             # We just created a lock for this, so lock count must be == 1 if we are the only one starting it
             # The locks exist in case a batch of runs are started that are cofigured to use the same scratch mount path
 
-            log.debug(f"Using boto3 to create FSx scratch: in get_lockount == 1")
+            log.info(f"Using boto3 to create FSx scratch: in get_lockount == 1")
             
             try:
                 response = client.create_file_system(
+                    FileSystemTypeVersion='2.15',
                     FileSystemType='LUSTRE',
                     StorageCapacity=self.capacity,
                     SubnetIds=[ self.subnet_id ],
@@ -161,7 +161,7 @@ class FSxScratchDisk(ScratchDisk):
                 self.filesystemid = response['FileSystem']['FileSystemId']
                 self.dnsname = response['FileSystem']['DNSName']
                 self.mountname = response['FileSystem']['LustreConfiguration']['MountName']
-                log.debug(f"filesystemid: {self.filesystemid}, dnsname: {self.dnsname}, mountname: {self.mountname}")
+                log.info(f"filesystemid: {self.filesystemid}, dnsname: {self.dnsname}, mountname: {self.mountname}")
 
             except ClientError as e:
                 log.exception('ClientError exception in create FSx mount' + str(e))
@@ -179,7 +179,7 @@ class FSxScratchDisk(ScratchDisk):
             log.info("FSx drive creation in progress...")
 
             # TODO: wait for scratch to become available here instead of in __mount
-            log.debug(f"Attempting to mount scratch ...")
+            log.info(f"Attempting to mount scratch ...")
             # Now mount it
             self.__mount()
         return
@@ -223,17 +223,18 @@ class FSxScratchDisk(ScratchDisk):
                     log.info("Attempting to mount it locally...")
 
 
-                    log.debug(f"sudo mount -t lustre -o noatime,flock {self.dnsname}@tcp:/{self.mountname} self.mountpath  ")
+                    log.info(f"Executing local mount command: sudo /usr/bin/mount -t lustre -o noatime,flock {self.dnsname}@tcp:/{self.mountname} self.mountpath")
                     # Note: Need to allow sudo mount for all users
-                    result = subprocess.run(['sudo', 'mount', '-t', 'lustre', '-o', 'noatime,flock', 
+                    result = subprocess.run(['sudo', '/usr/bin/mount', '-t', 'lustre', '-o', 'noatime,flock', 
                                             f'{self.dnsname}@tcp:/{self.mountname}', self.mountpath ],
                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
                     if result.returncode != 0:
-                        log.debug(result.stdout)
+                        log.info(result.stdout)
                         log.exception('error attempting to mount scratch disk ...')
                         raise Exception()
                     else:
+                        log.info(f"Executing chown command: sudo chown {self.username}:{self.username} self.mountpath")
                         # Note: sudoers privs need to be setup for users
                         result = subprocess.run(['sudo', 'chown', f'{self.username}:{self.username}', self.mountpath ],
                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -255,8 +256,8 @@ class FSxScratchDisk(ScratchDisk):
     def delete(self):
         """ Delete this FSx disk """
 
-        log.debug(f'Attempting to delete FSx disk at {self.mountpath}')
-        log.debug(f'This processes lockid: {self.lockid}')
+        log.info(f'Attempting to delete FSx disk at {self.mountpath}')
+        log.info(f'This processes lockid: {self.lockid}')
 
         # Remove the lock for this incantation
         ScratchDiskModule.removelock(self.mountpath, self.lockid)
@@ -272,8 +273,8 @@ class FSxScratchDisk(ScratchDisk):
         try:
             # umount -f = force, -l = lazy
             # -f requires sudo
-            #result = subprocess.run(['umount', '-fl', self.mountpath ],
-            result = subprocess.run(['sudo', 'umount', '-fl', self.mountpath ],
+            log.info(f'Executing local unmount command: sudo /usr/bin/unmount -fl self.mountpath')
+            result = subprocess.run(['sudo', '/usr/bin/umount', '-fl', self.mountpath ],
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if result.returncode != 0:
                 print(result.stdout)
@@ -314,13 +315,15 @@ class FSxScratchDisk(ScratchDisk):
 
         # TODO: synchronization issue if two new jobs are started at the same time
         #       We need to make sure that the FSx disk is already spun up otherwise this will fail
-        log.debug(f"dnsname: {self.dnsname}, mountname: {self.mountname}, mountpath: {self.mountpath}")
+        log.info('Mounting FSx disk to remote hosts...')
+        log.info(f"dnsname: {self.dnsname}, mountname: {self.mountname}, mountpath: {self.mountpath}")
         for host in hosts:
             try:
             
                 subprocess.run(['ssh', host, 'mkdir', '-p', self.mountpath ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
-                result = subprocess.run(['ssh', host, 'sudo', 'mount', '-t', 'lustre', '-o', 'noatime,flock', 
+                log.info(f'Executing remote mount command: ssh host sudo /usr/bin/mount -t lustre -o noatime,flock {self.dnsname}@tcp:/{self.mountname} self.mountpath')
+                result = subprocess.run(['ssh', host, 'sudo', '/usr/bin/mount', '-t', 'lustre', '-o', 'noatime,flock', 
                                         f'{self.dnsname}@tcp:/{self.mountname}', self.mountpath ],
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 

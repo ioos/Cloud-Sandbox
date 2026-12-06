@@ -37,3 +37,6 @@ yum install -y kmod-lustre-client lustre-client
 #ami_name="IOOS-Cloud-Sandbox-${now}"
 
 
+
+sudo cp system/80-mount-lustre /etc/sudoers.d/80-mount-lustre
+
