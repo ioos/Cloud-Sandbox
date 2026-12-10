@@ -24,8 +24,8 @@ def main():
 
     #print (f"DEBUG: instance_id: {instance_id}, image_name: {image_name}, project_tag: {project_tag}")
 
-
     print("Creating a snapshot of current root volume ...")
+
     snapshot_id = create_snapshot(instance_id, image_name, project_tag)
     if snapshot_id == None:
       print("ERROR: could not create snapshot")
@@ -37,14 +37,14 @@ def main():
     image_id  = create_image_from_snapshot(snapshot_id, image_name)
     print("image_id: ", str(image_id))
 
-    # TODO: write image_id to clodflow/cluster/configs someplace
+
 
 def create_snapshot(instance_id: str, name_tag: str, project_tag: str):
   ''' NOTE: Run 'sync' on filesystem to flush the disk cache before running this ''' 
 
   # print(f"create_snapshot: instance_id: {instance_id}, name_tag: {name_tag}, project_tag: {project_tag}")
 
-  ec2 = boto3.client('ec2', region_name='us-east-2')
+  ec2 = boto3.client('ec2')
 
   description = f"Created by IOOS Cloud Sandbox for AMI"
   try: 
@@ -75,15 +75,14 @@ def create_snapshot(instance_id: str, name_tag: str, project_tag: str):
   return snapshot_id
 
 
+
 def create_image_from_snapshot(snapshot_id: str, image_name: str):
   print(f"create_image_from_snapshot: snapshot_id: {snapshot_id}, image_name: {image_name}")
 
   # image_name needs to be unique
-  # Region must be defined in AWS_DEFAULT_REGION env var
+  # Region should be defined in AWS_DEFAULT_REGION env var
 
-  region_name = 'us-east-2'
-  ec2 = boto3.client('ec2', region_name='us-east-2' )
-  #ec2 = boto3.client('ec2')
+  ec2 = boto3.client('ec2')
 
   description = f"Created by IOOS Cloud Sandbox from snapshot: {snapshot_id}"
 
@@ -102,7 +101,7 @@ def create_image_from_snapshot(snapshot_id: str, image_name: str):
 
     # Wait for snapshot to be created 
     # wait_until will throw an exception after 10 minutes
-    maxtries=5
+    maxtries=6
     tries=1
     while tries <= maxtries:
       print(f"Waiting for snapshot creation ... do not make any changes to the root volume.")

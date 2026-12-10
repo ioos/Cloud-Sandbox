@@ -52,7 +52,7 @@ export target=x86_64_v3    # supports 3rd Gen AMD EPYC - hpc6a - Build First
 
 export SPACKTARGET="arch=linux-rhel10-$target"
 
-export EFA_INSTALLER_VER='1.48.0'
+export EFA_INSTALLER_VER='1.52.0'
 # https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-changelog.html
 
 #  1 = Don't build any packages. Only install packages from binary mirrors

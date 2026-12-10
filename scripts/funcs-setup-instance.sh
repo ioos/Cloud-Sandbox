@@ -27,7 +27,7 @@ setup_environment () {
   home=$PWD
 
   # Some OS releases do not install the docs (man pages) for packages, remove that setting here
-  sudo sed -i 's/tsflags=nodocs/# &/' /etc/dnf.conf
+  sudo sed -i 's/tsflags=nodocs/# &/' /etc/dnf/dnf.conf
 
   # Get rid of subscription manager messages
   sudo subscription-manager config --rhsm.manage_repos=0
@@ -122,7 +122,11 @@ setup_environment () {
   ## Set up environment modules
   #############################
 
-  # Only do this once 
+  sudo dnf -y install environment-modules
+
+  sudo alternatives --set modules.sh /usr/share/Modules/init/profile.sh
+
+  # Only do this once
   if [ ! -d /save/environments/modulefiles ] ; then
     sudo mkdir -p /save/environments/modulefiles
     echo "/save/environments/modulefiles" | sudo tee -a /etc/environment-modules/modulespath
@@ -131,9 +135,7 @@ setup_environment () {
     sudo chown $USER:$USER .
   fi
 
-  sudo dnf -y install environment-modules
 
-  sudo alternatives --set modules.sh /usr/share/Modules/init/profile.sh
 
   # Only do this once
   grep "/usr/share/Modules/init/bash" ~/.bashrc >& /dev/null
@@ -227,7 +229,7 @@ setup_prefect-server () {
 
     # Create system user for prefect daemon
     sudo groupadd --system prefect
-    sudo useradd --system --shell /sbin/nologin --gid prefect --comment "Prefect Service Account" prefect
+    sudo useradd --system --create-home --shell /sbin/nologin --gid prefect --comment "Prefect Service Account" prefect
     sudo mkdir -p /save/environments/prefect/.prefect
     sudo chown prefect:prefect /save/environments/prefect/.prefect
 
@@ -235,9 +237,9 @@ setup_prefect-server () {
     sudo chown -R prefect:prefect /opt/prefect
 
     # Create a venv for prefect server instead of installing prefect as root
-    sudo -u prefect python3 -m venv /opt/prefect/venv
-    sudo -u prefect /opt/prefect/venv/bin/pip install --upgrade pip
-    sudo -u prefect /opt/prefect/venv/bin/pip install prefect==$PREFECT_VER
+    sudo -H -u prefect python3 -m venv /opt/prefect/venv
+    sudo -H -u prefect /opt/prefect/venv/bin/pip install --upgrade pip
+    sudo -H -u prefect /opt/prefect/venv/bin/pip install prefect==$PREFECT_VER
 
     # sudo pip3 install prefect==$PREFECT_VER
 
