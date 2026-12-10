@@ -19,7 +19,6 @@ cloudflow/notebooks/docs/
 **/.terraform/*
 *.tfstate
 *.tfstate.*
-*.lock.*
 terraform/terraform-notes.txt
 terraform/SAVE.mysettings.tfvars
 *.pem

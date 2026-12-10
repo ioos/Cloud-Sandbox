@@ -66,8 +66,8 @@ variable "public_key" {
   sensitive = true
   nullable = false
   validation {
-    condition     = length(var.public_key) > 8 && substr(var.public_key, 0, 8) == "ssh-rsa "
-    error_message = "The public_key value must start with \"ssh-rsa \"."
+    condition = startswith(var.public_key, "ssh-rsa ") || startswith(var.public_key, "ssh-ed25519 ")
+    error_message = "The public key must be a valid ssh-rsa or ssh-ed25519 public key."
   }
 }
 
