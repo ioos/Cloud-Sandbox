@@ -241,8 +241,6 @@ setup_prefect-server () {
     sudo -H -u prefect /opt/prefect/venv/bin/pip install --upgrade pip
     sudo -H -u prefect /opt/prefect/venv/bin/pip install prefect==$PREFECT_VER
 
-    # sudo pip3 install prefect==$PREFECT_VER
-
     # Create the system daemon
     sudo cp system/prefect-server.service /etc/systemd/system/
     sudo systemctl daemon-reload

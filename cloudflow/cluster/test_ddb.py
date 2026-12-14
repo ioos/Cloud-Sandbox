@@ -13,9 +13,9 @@ from botocore.exceptions import ClientError
 def put_instance_records(instance_ids: list[str]):
 
         print("PT in put_instance_records")
-        table_name = "IOOS-Sandbox-Compute-Nodes"
+        table_name = "OWP-Sandbox-Compute-Nodes"
 
-        region='us-east-2'
+        region='ap-southeast-1'
         ddb = boto3.resource("dynamodb", region_name=region)
         table = ddb.Table(table_name)
 

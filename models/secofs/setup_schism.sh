@@ -12,13 +12,13 @@ export SAVE_DIR=$MODEL_DIR
 # This is for IC and forcing data under /com
 export DATA_DIR=${DATA_DIR:-"/com/$USER"}
 
-./get_schism.sh
+#./get_schism.sh
 cd $CURHOME
 
 ./build_schism.sh
-cd $CURHOME
+# cd $CURHOME
 
-./get_testcase_inputs.sh
+#./get_testcase_inputs.sh
 cd $CURHOME
 
 echo "SECOFS setup has completed"

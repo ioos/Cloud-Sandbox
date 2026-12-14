@@ -20,6 +20,7 @@ from botocore.exceptions import ClientError
 _REGION_LONG_NAMES = {
     "us-east-1":      "US East (N. Virginia)",
     "us-east-2":      "US East (Ohio)",
+    "ap-southeast-1": "Singapore",
 }
 import prefect
 

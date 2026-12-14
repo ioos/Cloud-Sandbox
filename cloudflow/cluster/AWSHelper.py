@@ -138,8 +138,9 @@ def maxNetworkCards(instance_type: str, region: str) -> int:
 
 # Example usage:
 if __name__ == "__main__":
-   
-    region = "us-east-2"
+  
+    # PT TODO:  
+    region = "ap-southeast-1"
     testTypes = [ 'hpc6a.48xlarge', 'c5n.18xlarge', 'c5a.16xlarge', 'hpc7a.96xlarge' ]
 
     for instance_type in testTypes:
