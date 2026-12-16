@@ -1,3 +1,6 @@
+#__copyright__ = "Copyright © 2026 Tetra Tech, Inc. All rights reserved."
+#__license__ = "BSD 3-Clause"
+
 #  1 = Don't build any packages. Only install packages from binary mirrors
 #  0 = Will build if not found in mirror/cache
 # -1 = Don't check pre-built binary cache
@@ -11,12 +14,6 @@ fi
 # This script will setup the required system components, libraries
 # and tools needed for ROMS forecast models on CentOS 7
 
-#__copyright__ = "Copyright © 2026 Tetra Tech, Inc. All rights reserved."
-#__license__ = "BSD 3-Clause"
-
-# This has been tested on RHEL8 
-#-----------------------------------------------------------------------------#
-
 setup_environment () {
 
   # TODO: add etc/profile.d customizations - see ./system directory
@@ -27,13 +24,14 @@ setup_environment () {
   home=$PWD
 
   # Some OS releases do not install the docs (man pages) for packages, remove that setting here
-  sudo sed -i 's/tsflags=nodocs/# &/' /etc/dnf.conf
+  sudo sed -i 's/tsflags=nodocs/# &/' /etc/dnf/dnf.conf
 
   # Get rid of subscription manager messages
-  sudo subscription-manager config --rhsm.manage_repos=0
-  sudo sed -i 's/enabled[ ]*=[ ]*1/enabled=0/g' /etc/dnf/pluginconf.d/subscription-manager.conf
-
-  # sudo vi /etc/dnf/plugins/subscription-manager.conf
+  if [[ "$OS_ID" == "rhel" ]]; then
+    sudo subscription-manager config --rhsm.manage_repos=0
+    sudo sed -i 's/enabled[ ]*=[ ]*1/enabled=0/g' /etc/dnf/pluginconf.d/subscription-manager.conf
+    # sudo vi /etc/dnf/plugins/subscription-manager.conf
+  fi
 
   ##################
   ##################
@@ -45,9 +43,12 @@ setup_environment () {
   ##################
   ##################
 
-  sudo dnf -y install https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
-  sudo dnf config-manager --set-enabled codeready-builder-for-rhel-10-rhui-rpms
-  sudo dnf -y install rh-amazon-rhui-client
+  sudo dnf -y install dnf-plugins-core
+
+  sudo dnf -y install \
+      https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
+
+  sudo dnf config-manager --set-enabled '*codeready-builder*-rpms'
 
   sudo dnf -y install tcsh
   sudo dnf -y install ksh
@@ -86,12 +87,13 @@ setup_environment () {
   sudo dnf -y install jq
 
   sudo alternatives --set python /usr/bin/python3
-  # cannot access /var/lib/alternatives/python: No such file or directory
 
-  python3 -m pip install boto3
-
-  sudo dnf -y install https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/linux_amd64/amazon-ssm-agent.rpm
-  # sudo systemctl status amazon-ssm-agent
+  if [[ $CLOUD_PROVIDER == "aws" ]]; then
+    sudo dnf -y install rh-amazon-rhui-client
+    python3 -m pip install boto3
+    sudo dnf -y install https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/linux_amd64/amazon-ssm-agent.rpm
+    # sudo systemctl status amazon-ssm-agent
+  fi
 
   # Additional packages for spack-stack
   # TODO: Move to spack-stack setup
@@ -102,25 +104,31 @@ setup_environment () {
   #sudo dnf -y install texlive
   #sudo dnf -y install mysql-server
 
-  # AWS CLI Installer
-  # 2.35.13 as of June 30, 2026
-  # curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
-  # unzip awscliv2.zip
-  # sudo ./aws/install
-  # sudo ./aws/install --update
+  if [[ $CLOUD_PROVIDER == "aws" ]]; then
+    sudo dnf -y install rh-amazon-rhui-client
+    python3 -m pip install boto3
+    sudo dnf -y install https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/linux_amd64/amazon-ssm-agent.rpm
+    # sudo systemctl status amazon-ssm-agent
 
-  if ! command -v aws &> /dev/null ; then
-    cliver="2.35.13"
-    curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${cliver}.zip" -o "awscliv2.zip"
-    /usr/bin/unzip -q awscliv2.zip
-    sudo ./aws/install
-    rm awscliv2.zip
-    sudo rm -Rf "./aws"
+    # AWS CLI Installer
+    # 2.35.13 as of June 30, 2026
+
+    if ! command -v aws &> /dev/null ; then
+      cliver="2.35.13"
+      curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${cliver}.zip" -o "awscliv2.zip"
+      /usr/bin/unzip -q awscliv2.zip
+      sudo ./aws/install
+      rm awscliv2.zip
+      sudo rm -Rf "./aws"
+    fi
   fi
 
 
   ## Set up environment modules
   #############################
+
+  sudo dnf -y install environment-modules
+  sudo alternatives --set modules.sh /usr/share/Modules/init/profile.sh
 
   # Only do this once 
   if [ ! -d /save/environments/modulefiles ] ; then
@@ -130,10 +138,6 @@ setup_environment () {
     cd /save/environments
     sudo chown $USER:$USER .
   fi
-
-  sudo dnf -y install environment-modules
-
-  sudo alternatives --set modules.sh /usr/share/Modules/init/profile.sh
 
   # Only do this once
   grep "/usr/share/Modules/init/bash" ~/.bashrc >& /dev/null
@@ -147,7 +151,6 @@ setup_environment () {
   # module --version 
   echo $MODULESHOME
   echo $MODULEPATH
-
 
   # Can use Lua modules, newer but not 100% compatible wit tcl modules
   # if [ -e /usr/share/lmod/lmod/init/profile ]; then

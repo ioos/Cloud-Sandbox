@@ -1,5 +1,10 @@
 # Source this file in script to use
 
+export OS_ID=$(. /etc/os-release; echo "$ID")
+# eg rocky, rhel
+export OS_VERSION=$(. /etc/os-release; echo "$VERSION_ID")
+export OS_VER_MAJOR=${OS_VERSION%%.*}
+
 export PREFECT_VER=3.9.6
 export GCC_VER=14.3.1
 export GCC_MAJOR=${GCC_VER%%.*}
