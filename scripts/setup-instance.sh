@@ -3,10 +3,7 @@
 #__copyright__ = "Copyright © 2026 Tetra Tech, Inc. All rights reserved."
 #__license__ = "BSD 3-Clause"
 
-source environment-vars.sh
-
-##########################################################
-
+. environment-vars.sh
 # source include the functions 
 . funcs-setup-instance.sh
 
@@ -24,10 +21,13 @@ setup_environment
 setup_prefect-server
 
 # install_jupyterhub # Requires some manual work
+
 setup_ssh_mpi
 
-install_efa_driver
-install_fsx_driver
+if [[ $CLOUD_PROVIDER == "aws" ]]; then
+  install_efa_driver
+  install_fsx_driver
+fi
 
 # Compilers and libraries
 install_python_modules_user

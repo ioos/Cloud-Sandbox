@@ -1,6 +1,6 @@
 # Source this file in script to use
 
-export PREFECT_VER=3.7.8
+export PREFECT_VER=3.9.6
 export GCC_VER=14.3.1
 export GCC_MAJOR=${GCC_VER%%.*}
 
@@ -23,6 +23,19 @@ export INTEL_MPI_VER=2021.13
 # problems with spack v23
 
 export ESMF_VER=8.9.1
+
+detect_cloud_provider() {
+    local vendor
+    vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)
+
+    case "${vendor}" in
+        *Google*)     echo "gcp" ;;
+        *Amazon*)     echo "aws" ;;
+        *Microsoft*)  echo "azure" ;;
+        *)            echo "unknown" ;;
+    esac
+}
+export CLOUD_PROVIDER="$(detect_cloud_provider)"
 
 # NOTE: Changing SPACK_DIR will still modify files in /etc/spack if using --scope system in spack commands
 export SPACK_DIR="/save/environments/spack.${SPACK_VER}"
