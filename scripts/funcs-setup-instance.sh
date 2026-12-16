@@ -531,6 +531,7 @@ install_efa_driver() {
   #  done
 
   # System default gcc version is needed to build the kernel driver
+  echo "Downloading efa installer $tarfile"
   curl -s -O https://s3-us-west-2.amazonaws.com/aws-efa-installer/$tarfile
   tar -xf $tarfile
   rm $tarfile

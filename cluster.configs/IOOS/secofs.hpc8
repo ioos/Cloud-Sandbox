@@ -8,11 +8,11 @@
                 { "Key": "Project", "Value": "OWP-Cloud-Sandbox-COMT" }
               ],
 "key_name"        : "ioos-sb-owp-benchmarks",
-"image_id"        : "ami-01e476cff643623f2",
-"sg_ids"          : [ "sg-0beb23243d5ef88a4",
-                      "sg-08052608f4bcaab75",
-                      "sg-062073a0b5adc4e99" ],
-"subnet_id"       : "subnet-09b0b34d911b5d85f",
-"placement_group" : "owp-benchmarks-ap-southeast-1a_Terraform_Placement_Group",
+"image_id"        : "ami-0da76f1f1707320b2",
+"sg_ids"          : [ "sg-03ff47bacae0415ae",
+                      "sg-0c62563fdbfb005ef",
+                      "sg-0fc943486029f4a51" ],
+"subnet_id"       : "subnet-004755e626a2d98f7",
+"placement_group" : "owp-benchmarks-ap-southeast-1b_Terraform_Placement_Group",
 "table_name" : "OWP-Sandbox-Compute-Nodes"
 }
