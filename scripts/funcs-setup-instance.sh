@@ -45,10 +45,14 @@ setup_environment () {
 
   sudo dnf -y install dnf-plugins-core
 
-  sudo dnf -y install \
-      https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
+  if [[ $OS_ID == "rocky" ]]; then
+    sudo dnf config-manager --set-enabled crb
+  elif [[ $OS_ID == "rhel" ]]; then
+    sudo dnf config-manager --set-enabled '*codeready-builder*-rpms'
+  fi
 
-  sudo dnf config-manager --set-enabled '*codeready-builder*-rpms'
+  sudo dnf -y install \
+    "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${OS_VER_MAJOR}.noarch.rpm"
 
   sudo dnf -y install tcsh
   sudo dnf -y install ksh
@@ -87,13 +91,6 @@ setup_environment () {
   sudo dnf -y install jq
 
   sudo alternatives --set python /usr/bin/python3
-
-  if [[ $CLOUD_PROVIDER == "aws" ]]; then
-    sudo dnf -y install rh-amazon-rhui-client
-    python3 -m pip install boto3
-    sudo dnf -y install https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/linux_amd64/amazon-ssm-agent.rpm
-    # sudo systemctl status amazon-ssm-agent
-  fi
 
   # Additional packages for spack-stack
   # TODO: Move to spack-stack setup
