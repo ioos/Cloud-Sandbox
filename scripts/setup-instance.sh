@@ -65,6 +65,7 @@ project_tag=${project_tag:="IOOS-Cloud-Sandbox"}
 ###################################
 
 ## disable prefect server daemon
+
 sudo systemctl stop prefect-server
 sudo systemctl disable prefect-server
 

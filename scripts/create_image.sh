@@ -1,6 +1,11 @@
 #!/bin/env bash
 #set -x
 
+if [[ $CLOUD_PROVIDER != "aws" ]]; then
+  echo "PT: Need to implement $0 for $CLOUD_PROVIDER"
+  exit 0
+fi
+
 ami_name=$1
 project_tag=$2
 

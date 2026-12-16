@@ -11,6 +11,9 @@ export GCC_MAJOR=${GCC_VER%%.*}
 
 export SPACK_VER='v1.2.0'
 export SPACK_ARCH='x86_64_v3'
+# export target=x86_64_v3    # supports 3rd Gen AMD EPYC - hpc6a - Build First
+# export target=x86_64_v4    # supports 4th and 5th Gen AMD EPYC AVX-512, hpc7a, hpc8a - Build and Benchmark later
+
 export SPACK_ENV=${OS_ID}${OS_VER_MAJOR}-${SPACK_ARCH}
 
 export ONEAPI_VER=2024.2.1
@@ -62,15 +65,14 @@ export SPACKOPTS="-v -y --jobs $JOBS --fail-fast"
 #SPACKTARGET='target=haswell'                # works on AMD also - has no avx512 extensions
 
 # Generic
-export target=x86_64_v3    # supports 3rd Gen AMD EPYC - hpc6a - Build First
-# export target=x86_64_v4    # supports 4th and 5th Gen AMD EPYC AVX-512, hpc7a, hpc8a - Build and Benchmark later
+export target=$SPACK_ARCH
 
 # Best for AMD
 # target=zen3         # hpc6a
 # target=zen4         # hpc7a AVX-512
 # target=zen5         # hpc8a AVX-512
 
-export SPACKTARGET="arch=linux-rhel10-$target"
+export SPACKTARGET="arch=linux-${OS_ID}${OS_VER_MAJOR}-${target}"
 
 export EFA_INSTALLER_VER='1.48.0'
 # https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/efa-changelog.html
