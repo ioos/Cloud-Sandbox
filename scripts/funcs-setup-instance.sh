@@ -753,8 +753,8 @@ create_spack-environment() {
 
   . $SPACK_DIR/share/spack/setup-env.sh
 
-  spack env create /save/environments/rhel10-x86_64_v3
-  spack env activate -p /save/environments/rhel10-x86_64_v3
+  spack env create /save/environments/$SPACK_ENV
+  spack env activate -p /save/environments/$SPACK_ENV
 
   spack config add 'modules:default:enable:[tcl]'
 
@@ -762,7 +762,7 @@ create_spack-environment() {
   # spack config add 'modules:default:roots:tcl:/save/environments/rhel10-x86_64_v3/modules/'
 
   spack config add 'concretizer:targets:granularity:generic'
-  spack config add 'packages:all:require:[target=x86_64_v3]'
+  spack config add "packages:all:require:[target=${SPACK_ARCH}]"
 
   cd $home
   echo "${FUNCNAME[0]} finished"
@@ -775,7 +775,7 @@ build_spack-environment () {
   echo "Running ${FUNCNAME[0]} ..."
   home=$PWD
 
-  spack env activate -p /save/environments/rhel10-x86_64_v3
+  spack env activate -p /save/environments/$SPACK_ENV
 
   COMPILER=intel-oneapi-compilers@${ONEAPI_VER}
 

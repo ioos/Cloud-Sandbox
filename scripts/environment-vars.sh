@@ -10,6 +10,9 @@ export GCC_VER=14.3.1
 export GCC_MAJOR=${GCC_VER%%.*}
 
 export SPACK_VER='v1.2.0'
+export SPACK_ARCH='x86_64_v3'
+export SPACK_ENV=${OS_ID}${OS_VER_MAJOR}-${SPACK_ARCH}
+
 
 export ONEAPI_VER=2024.2.1
 export ONEAPI_MAJOR_MINOR=${ONEAPI_VER%.*}
