@@ -1,23 +1,29 @@
 [Unit]
 Description=Prefect Server
 After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
+Type=simple
 User=prefect
 Group=prefect
 WorkingDirectory=/save/environments/prefect
 Environment=HOME=/save/environments/prefect
-RestartSec=5
-StartLimitIntervalSec=300
-StartLimitBurst=5
+Environment=PREFECT_HOME=/save/environments/prefect/.prefect
+Environment="PREFECT_RESULTS_PERSIST_BY_DEFAULT=true"
+Environment="PREFECT_TASKS_DEFAULT_PERSIST_RESULT=true"
+Environment=PYTHONUNBUFFERED=1
 
 # Can use shell to evaluate the private IP address dynamically if localhost can't be used
 # ExecStart=/bin/sh -c 'HOST_IP=$(hostname -I | awk "{print \$1}"); /usr/local/bin/prefect server start --host $HOST_IP'
 
 ExecStart=/opt/prefect/venv/bin/prefect server start --host 127.0.0.1
-Environment=PREFECT_HOME=/save/environments/prefect/.prefect
-Environment="PREFECT_RESULTS_PERSIST_BY_DEFAULT=true"
-Environment="PREFECT_TASKS_DEFAULT_PERSIST_RESULT=true"
+
+Restart=on-failure
+RestartSec=5
+
+
 Restart=always
 
 [Install]
