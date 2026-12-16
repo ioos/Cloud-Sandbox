@@ -267,25 +267,35 @@ setup_paths () {
 
   home=$PWD
 
-  if [ ! -d /mnt/efs/fs1 ]; then
+  if [[ $CLOUD_PROVIDER == "aws" ]]; then
+    NFSMOUNT=/mnt/efs/fs1
+  elif [[ $CLOUD_PROVIDER == "gcp" ]]; then
+    # This is typically done when the head node is created
+    NFSMOUNT=/mnt/nfs/fs1
+    sudo mkdir -p $NFSMOUNT
+  else
+    NFSMOUNT=/mnt/nfs/fs1
+  fi
+
+  if [ ! -d $NFSMOUNT ]; then
     echo "ERROR: EFS disk is not mounted"
     exit 1
   fi
 
-  cd /mnt/efs/fs1
+  cd $NFSMOUNT
 
   if [ ! -d ptmp ] ; then
     sudo mkdir ptmp
     sudo chgrp wheel ptmp
     sudo chmod 777 ptmp
-    sudo ln -s /mnt/efs/fs1/ptmp /ptmp
+    sudo ln -s ${NFSMOUNT}/ptmp /ptmp
   fi
 
   if [ ! -d com ] ; then
     sudo mkdir com
     sudo chgrp wheel com
     sudo chmod 777 com
-    sudo ln -s /mnt/efs/fs1/com  /com
+    sudo ln -s ${NFSMOUNT}/com  /com
   fi
 
   # /save symlink is created in terraform init_template.tpm
