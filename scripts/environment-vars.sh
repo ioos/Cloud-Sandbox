@@ -6,7 +6,7 @@ export OS_VERSION=$(. /etc/os-release; echo "$VERSION_ID")
 export OS_VER_MAJOR=${OS_VERSION%%.*}
 
 export PREFECT_VER=3.9.6
-export GCC_VER=14.3.1
+export GCC_VER=14.4.1
 export GCC_MAJOR=${GCC_VER%%.*}
 
 export SPACK_VER='v1.2.0'
@@ -14,7 +14,7 @@ export SPACK_ARCH='x86_64_v3'
 # export target=x86_64_v3    # supports 3rd Gen AMD EPYC - hpc6a - Build First
 # export target=x86_64_v4    # supports 4th and 5th Gen AMD EPYC AVX-512, hpc7a, hpc8a - Build and Benchmark later
 
-export SPACK_ENV=${OS_ID}${OS_VER_MAJOR}-${SPACK_ARCH}
+export SPACK_ENV_DIR=/save/environments/${OS_ID}${OS_VER_MAJOR}-${SPACK_ARCH}
 
 export ONEAPI_VER=2024.2.1
 export ONEAPI_MAJOR_MINOR=${ONEAPI_VER%.*}

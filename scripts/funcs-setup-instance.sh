@@ -760,8 +760,8 @@ create_spack-environment() {
 
   . $SPACK_DIR/share/spack/setup-env.sh
 
-  spack env create /save/environments/$SPACK_ENV
-  spack env activate -p /save/environments/$SPACK_ENV
+  spack env create $SPACK_ENV_DIR
+  spack env activate -p $SPACK_ENV_DIR
 
   spack config add 'modules:default:enable:[tcl]'
 
@@ -782,7 +782,7 @@ build_spack-environment () {
   echo "Running ${FUNCNAME[0]} ..."
   home=$PWD
 
-  spack env activate -p /save/environments/$SPACK_ENV
+  spack env activate -p $SPACK_ENV_DIR
 
   COMPILER=intel-oneapi-compilers@${ONEAPI_VER}
 
