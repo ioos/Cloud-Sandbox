@@ -9,3 +9,4 @@ project_tag       = "IOOS-Cloud-Sandbox"
 subnet_cidr       = "10.0.0.0/24"
 boot_disk_size_gb = 30
 boot_image        = "projects/rocky-linux-cloud/global/images/family/rocky-linux-10"
+nfs_disk_size_gb  = 100

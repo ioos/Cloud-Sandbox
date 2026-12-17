@@ -1,3 +1,6 @@
-Add git clone
-Add NFS share
-Add setup instance - gcp
+Add git clone to node initialization and run setup-instance
+Add an admin user during gcp head node spin up and add setup-instance launch
+How to add users and external login to gcp head node
+How to specify user name when logging on to head node for first time
+    (ssh key gets generated at that time as well as home directory)
+Setup a gcp spack binary cache mirror

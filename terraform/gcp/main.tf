@@ -69,7 +69,7 @@ resource "google_compute_firewall" "iap_ssh" {
     ports    = ["22"]
   }
   # Custom networks have implied deny ingress and allow egress rules. No broad
-  # internal ingress, public SSH, NFS, or application firewall rules are added.
+  # internal ingress, public SSH or application firewall rules are added.
 }
 
 resource "google_compute_instance" "head_node" {
@@ -125,6 +125,9 @@ resource "google_compute_instance" "head_node" {
   }
 
   lifecycle {
+    # The standalone disk attachment owns the secondary disk lifecycle.
+    ignore_changes = [attached_disk]
+
     precondition {
       condition     = startswith(var.availability_zone, "${var.preferred_region}-")
       error_message = "availability_zone must be within preferred_region."

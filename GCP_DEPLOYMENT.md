@@ -18,11 +18,11 @@ provision worker nodes. GCP cluster support is a later phase: add a
 | Regional VPC and zonal subnet, optionally reused | New global custom VPC and regional subnet | GCP VPCs have no VPC-wide CIDR; this first version creates its own network. |
 | Internet gateway and subnet route-table association | Default internet gateway route and external IPv4 on the VM | The route alone does not provide internet connectivity to a private-only VM. |
 | Separate ENI and optional Elastic IP | VM NIC with ephemeral external IPv4 | The address is released on stop and can change on restart. |
-| Security groups | Targeted VPC firewall rule | Only IAP-to-VM TCP 22 ingress is added; implied ingress deny and egress allow remain. |
+| Security groups | Targeted VPC firewall rules | IAP reaches TCP 22. The cluster subnet reaches TCP 2049 on the head. |
 | EC2 key pair | OS Login plus IAP SSH tunnel | Google identity and IAM authorize access; AWS key variables are not used. |
 | Instance role/profile with broad managed policies | Dedicated service account with no application roles | The VM cannot provision workers or access private buckets by default. Deployer and human login permissions are separate. |
 | Encrypted 28 GiB gp3 boot volume | Google-encrypted 30 GB standard persistent boot disk | Disk performance and pricing differ; the disk is deleted with the VM. |
-| Single-zone, unencrypted EFS and mount target | Local `/save` on the boot disk | This is not shared NFS and is not retained when the VM is deleted. Filestore is deferred. |
+| Single-zone, unencrypted EFS and mount target | Separate 100 GiB balanced persistent disk exported by the head | Storage survives head replacement. Client access requires a running NFS server. |
 | EFA and cluster placement group | No HPC networking or placement policy | These have no direct small-VM substitution. |
 | User data installs the stack and creates an AMI | Minimal startup script with a success marker | GCP runs startup scripts on boot; repeats must be safe. Images are deferred. |
 | Local deployment-info file and SCP provisioner | Terraform outputs and guest logs | No local-exec, automatic SSH, or known-host changes during Terraform operations. |
@@ -154,6 +154,7 @@ Edit `terraform/gcp/my.tfvars`. This filename is ignored by Git.
 | `name_tag` / `project_tag` | `IOOS-Cloud-Sandbox` | Normalized GCP label values; `project_tag` is not the project ID |
 | `subnet_cidr` | `10.0.0.0/24` | IPv4 subnet range; no VPC-wide CIDR or subnet quartiles |
 | `boot_disk_size_gb` | `30` | Standard persistent boot disk; minimum 20 GB |
+| `nfs_disk_size_gb` | `100` | Zonal balanced persistent data disk in GiB |
 | `boot_image` | `projects/rocky-linux-cloud/global/images/family/rocky-linux-10` | Standard Rocky Linux 10 x86 image family, or a pinned image path |
 
 The CLI's default project does not override `project_id` in this file. Keep them
@@ -171,16 +172,22 @@ Run all GCP Terraform commands with the explicit directory below. Do not run the
 against the parent `terraform/` directory, which is the AWS root.
 
 ```bash
-terraform -chdir=terraform/gcp init
-terraform -chdir=terraform/gcp fmt -check
-terraform -chdir=terraform/gcp validate
-terraform -chdir=terraform/gcp plan -var-file=my.tfvars -out=head-node.tfplan
-terraform -chdir=terraform/gcp show head-node.tfplan
+cd terraform/gcp
+terraform init
+terraform fmt -check
+terraform validate
+terraform plan -var-file=my.tfvars -out=head-node.tfplan
+
+```
+Other useful commands:
+```
+terraform show head-node.tfplan
 ```
 
 Plan and validation do not provision resources. The initial plan should contain
-four API enablement resources, one VPC, one subnet, one service account, one SSH
-firewall rule, and one VM: **9 resources**. Review every planned action; stop if
+four API enablement resources, one VPC, one subnet, one service account, two
+firewall rules, one VM, one data disk and one attachment (**12 resources**).
+An upgrade of the original head should add only the disk, attachment and NFS rule. Review every planned action; stop if
 there are unexpected existing resources, public SSH ingress, or broad IAM grants.
 Terraform can manage an already-enabled API without creating a second API.
 
@@ -196,9 +203,9 @@ The following command provisions billable resources. Run it only after reviewing
 and approving the saved plan:
 
 ```bash
-terraform -chdir=terraform/gcp apply head-node.tfplan
-terraform -chdir=terraform/gcp output
-terraform -chdir=terraform/gcp output -raw login_command
+terraform apply head-node.tfplan
+terraform output
+terraform output -raw login_command
 ```
 
 Grant the human login permissions above if they are not already effective. An
@@ -269,7 +276,7 @@ gcloud compute scp scripts/setup-instance.sh \
   --project=gcp-ioos-sandbox --zone=us-east1-b --tunnel-through-iap
 ```
 
-`/save` is initially root-owned. If useful, create a private working directory
+After configuring the NFS server below, `/save` on a fresh disk is root-owned. If useful, create a private working directory
 there on the VM:
 
 ```bash
@@ -280,6 +287,115 @@ Rework `scripts/setup-instance.sh` and its helper scripts manually before runnin
 them: the AWS version installs AWS-specific drivers, uses AWS metadata and
 repositories, changes SELinux, and creates an AMI. Those steps are not portable
 as written. There is no automatic Spack or model installation in this phase.
+
+## Configure the head as an NFS server
+
+Terraform attaches the data disk. Run the guest setup manually from the repository
+on the head. The CIDR argument is the value of `terraform output -raw nfs_client_cidr`
+on the workstation. Examples below use the default subnet. The head exports the
+disk root over NFSv4/TCP to that subnet. Its directories are visible locally as
+`/save`, `/com`, and `/ptmp`. Clients require the head to be running.
+
+### Fresh head or reattachment
+
+After the reviewed deployment, check the device and run:
+
+```bash
+lsblk -f /dev/disk/by-id/google-nfs-data
+sudo bash scripts/setup-nfs-server.sh 10.0.0.0/24
+findmnt -T /save/
+sudo exportfs -v
+```
+
+The script initializes a blank disk with XFS and mounts it by UUID at
+`/mnt/nfs/fs1`. It recognizes its own filesystem label on subsequent runs.
+A replacement head in the same zone can use the existing disk and the same setup
+command. Run it before the model installation. On a populated head, follow
+the migration below first.
+
+### Migrate an existing installation
+
+Inspect the actual paths before mounting anything over them:
+
+```bash
+ls -ld /save /com /ptmp /mnt/nfs/fs1
+findmnt -T /save/
+df -h /save /mnt/nfs/fs1
+sudo du -sh /save/ /mnt/nfs/fs1/
+```
+
+The example below assumes the bootstrap layout: `/save` is a local directory
+and `/com` and `/ptmp` point into the local `/mnt/nfs/fs1`. If any paths are
+already separate mounts, or point elsewhere, identify their real source trees
+and copy those explicitly. Check for sufficient space on the new disk.
+
+Stop builds, model runs, Prefect if active, and other writers. Keep them stopped
+until verification. Work from the checkout in your home directory. Open a root
+shell for the following block. The stage option mounts the new disk away from
+all live paths. These checks assume the existing layout described above:
+
+```bash
+sudo bash
+set -e
+bash scripts/setup-nfs-server.sh 10.0.0.0/24 --stage
+dnf -y install rsync
+dest=/mnt/nfs-stage
+test -d /save && test ! -L /save || exit 1
+test "$(readlink -f /com)" = /mnt/nfs/fs1/com || exit 1
+test "$(readlink -f /ptmp)" = /mnt/nfs/fs1/ptmp || exit 1
+test ! -e /mnt/nfs/fs1/save || exit 1
+findmnt --mountpoint /mnt/nfs/fs1 && exit 1
+findmnt --mountpoint /save && exit 1
+mkdir -p "$dest/save"
+rsync -aHAXS --numeric-ids /mnt/nfs/fs1/ "$dest/"
+rsync -aHAXS --numeric-ids /save/ "$dest/save/"
+rsync -aHAXSnci --numeric-ids /mnt/nfs/fs1/ "$dest/"
+rsync -aHAXSnci --numeric-ids /save/ "$dest/save/"
+```
+
+The last two commands compare file content and metadata. Investigate any listed
+differences before continuing. In the same root shell, preserve both source
+trees and switch mounts:
+
+```bash
+test ! -e /save.before-nfs && test ! -e /mnt/nfs/fs1.before-nfs || exit 1
+umount "$dest"
+mv -T /mnt/nfs/fs1 /mnt/nfs/fs1.before-nfs
+mv -T /save /save.before-nfs
+bash scripts/setup-nfs-server.sh 10.0.0.0/24
+findmnt -T /save/environments
+exportfs -v
+exit
+```
+
+As the model user, activate the existing Spack environment and test a model
+executable before resuming jobs. Keep the original directories until verified.
+For rollback before resuming writes, stop NFS, remove its cloud-sandbox export
+and the new mount entry from fstab, unmount the disk, remove the new `/save`
+link and empty mount directory, and rename the preserved directories back.
+If jobs have written to the new disk, reconcile those files first.
+
+### Verify access and grow the disk
+
+On a private client with `nfs-utils`, mount the value of
+`terraform output -raw nfs_endpoint` at `/mnt/nfs/fs1`. For example:
+
+```bash
+sudo mkdir -p /mnt/nfs/fs1
+sudo mount -t nfs -o vers=4.2,proto=tcp HEAD_PRIVATE_IP:/ /mnt/nfs/fs1
+ls /mnt/nfs/fs1/save/environments
+```
+
+Use matching numeric user and group IDs on head and clients. Test writing in a
+model-user-owned directory as that user. Root access from clients is squashed.
+After a planned head reboot, verify the XFS mount, active NFS export, and client
+access again. A stopped head retains the disk and interrupts client access.
+
+To expand, take a snapshot, increase `nfs_disk_size_gb`, and review a plan that
+grows the existing disk in place. After applying the approved resize, run
+`sudo xfs_growfs /mnt/nfs/fs1` and `df -h /mnt/nfs/fs1` on the head. The disk
+can grow online. Moving to a smaller disk requires a separate data migration.
+[Compute Engine disk resizing](https://docs.cloud.google.com/compute/docs/disks/resize-persistent-disk)
 
 ## Testing after an approved deployment
 
@@ -332,13 +448,17 @@ gcloud compute instances start rocky10-sandbox-head --project=gcp-ioos-sandbox -
 
 Stopping releases the ephemeral IPv4 and its charge, but provisioned disk charges
 outside Free Tier allowances continue. Stopping preserves guest files;
-**deleting or replacing the VM deletes all guest files, including `/save` and
-unpublished script changes**. Commit/push or otherwise back up work deliberately
+**deleting or replacing the VM deletes files on its boot disk**, including
+unpublished changes there. The separately attached NFS disk retains its data
+and incurs pd-balanced storage charges even while the head is stopped. Commit/push or otherwise back up work deliberately
 before cleanup. No automatic commits or pushes are performed by this deployment.
 
 ## Cleanup
 
-After backing up work and approving deletion, review a destroy plan:
+The NFS disk has Terraform `prevent_destroy`. A full destroy plan will fail
+while that protection is configured. To retire the deployment including its
+data, first back up the share and explicitly review removal of that protection
+as a separate change. Then review a destroy plan:
 
 ```bash
 terraform -chdir=terraform/gcp plan -destroy -var-file=my.tfvars -out=destroy.tfplan
@@ -351,7 +471,7 @@ Only when approved, execute that saved destroy plan:
 terraform -chdir=terraform/gcp apply destroy.tfplan
 ```
 
-This removes this root's VM, boot disk, firewall, subnet, VPC, and service account.
+This removes this root's VM, boot disk, NFS data disk, attachment, firewalls, subnet, VPC, and service account.
 Project APIs remain enabled. Human IAM bindings managed separately may need
 separate administrator cleanup. The GCP project and billing account are retained;
 AWS resources/state are unaffected. Retain local state until cleanup is verified.

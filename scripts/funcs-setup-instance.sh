@@ -270,9 +270,11 @@ setup_paths () {
   if [[ $CLOUD_PROVIDER == "aws" ]]; then
     NFSMOUNT=/mnt/efs/fs1
   elif [[ $CLOUD_PROVIDER == "gcp" ]]; then
-    # This is typically done when the head node is created
     NFSMOUNT=/mnt/nfs/fs1
-    sudo mkdir -p $NFSMOUNT
+    if ! mountpoint -q "$NFSMOUNT"; then
+      echo "Mount the shared filesystem at $NFSMOUNT before running setup_paths." >&2
+      exit 1
+    fi
   else
     NFSMOUNT=/mnt/nfs/fs1
   fi
