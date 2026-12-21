@@ -1350,108 +1350,27 @@ install_ffmpeg_osx () {
 #-----------------------------------------------------------------------------#
 
 setup_ssh_mpi () {
+  echo "Preparing the current user's MPI SSH key"
 
-  echo "Running ${FUNCNAME[0]} ..."
+  # MPI uses the default RSA key to SSH into cluster nodes.
+  sudo -u "$USER" ssh-keygen -t rsa -N "" -C "mpi-ssh-key" -f "/home/$USER/.ssh/id_rsa"
+  sudo -u "$USER" cat "/home/$USER/.ssh/id_rsa.pub" >> "/home/$USER/.ssh/authorized_keys" || return 1
 
-  home=$PWD
+  sudo tee -a /etc/ssh/ssh_config >/dev/null <<'SSH_CONFIG'
 
-  # MPI needs key to ssh into cluster nodes
-  # TODO: DOUBLE CHECK: DO NOT OVERWRITE EXISTING KEY
-  sudo -u $USER ssh-keygen -t rsa -N ""  -C "mpi-ssh-key" -f /home/$USER/.ssh/id_rsa
-  sudo -u $USER cat /home/$USER/.ssh/id_rsa.pub >> /home/$USER/.ssh/authorized_keys
-
-# Prevent SSH prompts when using a local/private address
-
-echo "
-
-Host localhost
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 127.0.0.1
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 10.* 
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 192.168.* 
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.16.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.17.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.18.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.19.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.20.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.21.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.22.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.23.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.24.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.25.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.26.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.27.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.28.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.29.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.30.*
-   CheckHostIP no 
-   StrictHostKeyChecking no
-
-Host 172.31.*
-   CheckHostIP no 
+Host localhost 127.0.0.1 192.168.* 172.16.* 172.17.* 172.18.* 172.19.* 172.20.* 172.21.* 172.22.* 172.23.* 172.24.* 172.25.* 172.26.* 172.27.* 172.28.* 172.29.* 172.30.* 172.31.*
+   CheckHostIP no
    StrictHostKeyChecking no
 
 Host ip-10-*.compute.internal
-   CheckHostIP no 
+   CheckHostIP no
    StrictHostKeyChecking no
 
-" | sudo tee -a /etc/ssh/ssh_config
-
-  cd $home
-  echo "${FUNCNAME[0]} finished"
+Host 10.*
+   CheckHostIP no
+   StrictHostKeyChecking no
+   BatchMode yes
+SSH_CONFIG
 }
 
 

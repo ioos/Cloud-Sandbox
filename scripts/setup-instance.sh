@@ -22,7 +22,11 @@ setup_prefect-server
 
 # install_jupyterhub # Requires some manual work
 
-setup_ssh_mpi
+if ! setup_ssh_mpi; then
+  echo "MPI SSH setup failed. Stopping before worker image creation." >&2
+  sudo setenforce 1
+  exit 1
+fi
 
 if [[ $CLOUD_PROVIDER == "aws" ]]; then
   install_efa_driver
@@ -64,17 +68,14 @@ project_tag=${project_tag:="IOOS-Cloud-Sandbox"}
 # create node image
 ###################################
 
-## disable prefect server daemon
-
-sudo systemctl stop prefect-server
-sudo systemctl disable prefect-server
-
-./create_image.sh $ami_name $project_tag
-
-## re-enable prefect server daemon
-sudo systemctl enable prefect-server
-sudo systemctl start prefect-server
+image_status=0
+./create_image.sh "$ami_name" "$project_tag" || image_status=$?
 
 sudo setenforce 1
+
+if (( image_status != 0 )); then
+  echo "Worker image creation failed" >&2
+  exit "$image_status"
+fi
 
 echo "Setup completed!"
