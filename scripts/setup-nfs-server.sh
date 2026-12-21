@@ -4,7 +4,8 @@ set -euo pipefail
 
 disk_device=/dev/disk/by-id/google-nfs-data
 filesystem_label=ioos-nfs
-export_root=/mnt/nfs/fs1
+export_root=/srv/nfs-data
+client_mount=/mnt/nfs/fs1
 staging_directory=/mnt/nfs-stage
 shared_directories=(save com ptmp)
 
@@ -96,8 +97,8 @@ check_shared_paths() {
     path="/$name"
     if [[ -L "$path" ]]; then
       link_target=$(realpath -m "$path")
-      if [[ "$link_target" != "$export_root/$name" ]]; then
-        fail "$path points to $link_target; expected $export_root/$name"
+      if [[ "$link_target" != "$client_mount/$name" ]]; then
+        fail "$path points to $link_target; expected $client_mount/$name"
       fi
     elif [[ -e "$path" ]]; then
       if mountpoint -q "$path"; then
@@ -144,20 +145,43 @@ prepare_and_mount_disk() {
   fi
 }
 
-configure_persistent_mount() {
-  local uuid desired_entry existing_entries
+check_client_mount() {
+  local resolved_path mounted_filesystems path filesystem source
 
-  echo "Checking /etc/fstab for $export_root"
-  uuid=$(blkid -s UUID -o value "$disk_device")
-  # nofail allows the head to boot for maintenance if the data disk is missing.
-  desired_entry="UUID=$uuid $export_root xfs defaults,nofail 0 0"
+  resolved_path=$(realpath -m "$client_mount")
+  if [[ "$resolved_path" != "$client_mount" ]]; then
+    fail "$client_mount resolves to $resolved_path"
+  fi
+
+  # systemd's autofs trigger and the active NFS mount can appear at the same path.
+  mounted_filesystems=$(findmnt --raw --noheadings --output TARGET,FSTYPE,SOURCE)
+  while read -r path filesystem source; do
+    if [[ "$path" != "$client_mount" ]]; then
+      continue
+    fi
+    if [[ "$filesystem" == autofs && "$source" == systemd-1 ]]; then
+      continue
+    fi
+    if [[ "$filesystem" != nfs4 || "$source" != "$nfs_source" ]]; then
+      fail "$client_mount already holds $source ($filesystem). See the manual cutover in GCP_DEPLOYMENT.md."
+    fi
+  done <<< "$mounted_filesystems"
+
+  if [[ -e "$client_mount" ]] && ! mountpoint -q "$client_mount"; then
+    require_empty_directory "$client_mount"
+  fi
+}
+
+ensure_fstab_entry() {
+  local path=$1 desired_entry=$2 existing_entries
+  echo "Checking /etc/fstab for $path"
   # The second fstab column is the mount path. Collect all matching lines so
   # duplicate or conflicting entries are visible instead of appending another.
-  existing_entries=$(awk -v path="$export_root" '$2 == path { print }' /etc/fstab)
+  existing_entries=$(awk -v path="$path" '$2 == path { print }' /etc/fstab)
   if [[ -z "$existing_entries" ]]; then
     printf '\n%s\n' "$desired_entry" >> /etc/fstab
   elif [[ "$existing_entries" != "$desired_entry" ]]; then
-    fail "review conflicting $export_root entries in /etc/fstab: $existing_entries"
+    fail "review conflicting $path entries in /etc/fstab: $existing_entries"
   fi
 }
 
@@ -182,7 +206,7 @@ link_shared_directories() {
       if [[ -d "$public_path" ]]; then
         rmdir "$public_path"
       fi
-      ln -s "$directory" "$public_path"
+      ln -s "$client_mount/$name" "$public_path"
     fi
   done
 }
@@ -264,6 +288,16 @@ main() {
   echo "Checking $disk_device for use at $mount_target"
   check_disk_and_mount_target
   if [[ "$mount_target" == "$export_root" ]]; then
+    # Use the head's internal NIC address so a cloned worker reaches this same export.
+    local head_ip
+    head_ip=$(curl --fail --silent --show-error --noproxy '*' --max-time 5 \
+      -H 'Metadata-Flavor: Google' \
+      http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/ip)
+    python3 -c 'import ipaddress, sys
+if ipaddress.IPv4Address(sys.argv[1]) not in ipaddress.IPv4Network(sys.argv[2]):
+    sys.exit("The head private IP must be within the exported client subnet.")' "$head_ip" "$client_subnet"
+    nfs_source="$head_ip:/"
+    check_client_mount
     check_shared_paths
   fi
   prepare_and_mount_disk
@@ -273,7 +307,11 @@ main() {
     return
   fi
 
-  configure_persistent_mount
+  local uuid
+  uuid=$(blkid -s UUID -o value "$disk_device")
+  mkdir -p "$client_mount"
+  ensure_fstab_entry "$client_mount" "$nfs_source $client_mount nfs4 vers=4.2,proto=tcp,_netdev,nofail,x-systemd.automount 0 0"
+  ensure_fstab_entry "$export_root" "UUID=$uuid $export_root xfs defaults,nofail 0 0"
   link_shared_directories
   configure_nfs_export
   configure_firewall
@@ -283,6 +321,18 @@ main() {
   systemctl enable --now nfs-server
   exportfs -ra
   exportfs -v
+
+  # Start the generated automount now on a fresh installation. An existing NFS
+  # mount can stay active until the next boot activates the fstab configuration.
+  if ! mountpoint -q "$client_mount"; then
+    systemctl start mnt-nfs-fs1.automount
+  fi
+  stat "$client_mount/save" > /dev/null
+  local active_source
+  active_source=$(findmnt -n -o SOURCE -T "$client_mount/save")
+  if [[ "$active_source" != "$nfs_source" ]]; then
+    fail "expected $nfs_source at $client_mount, found $active_source"
+  fi
 }
 
 main "$@"
