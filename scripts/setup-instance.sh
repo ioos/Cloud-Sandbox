@@ -22,11 +22,7 @@ setup_prefect-server
 
 # install_jupyterhub # Requires some manual work
 
-if ! setup_ssh_mpi; then
-  echo "MPI SSH setup failed. Stopping before worker image creation." >&2
-  sudo setenforce 1
-  exit 1
-fi
+setup_ssh_mpi
 
 if [[ $CLOUD_PROVIDER == "aws" ]]; then
   install_efa_driver
