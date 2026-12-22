@@ -1,0 +1,19 @@
+{
+  "platform": "GCP",
+  "project_id": "gcp-ioos-sandbox",
+  "region": "us-east1",
+  "zone": "us-east1-b",
+  "nodeType": "e2-standard-2",
+  "nodeCount": 2,
+  "PPN": 1,
+  "image_id": "projects/gcp-ioos-sandbox/global/images/IMAGE_NAME",
+  "subnet_id": "projects/gcp-ioos-sandbox/regions/us-east1/subnetworks/rocky10-headnode-subnet",
+  "worker_tag": "rocky10-headnode-worker",
+  "tags": [
+    { "Key": "Name", "Value": "test-cluster" },
+    { "Key": "Project", "Value": "IOOS-Cloud-Sandbox" }
+  ],
+  "minutes_max": 60,
+  "vm_retry_delay": 30,
+  "vm_max_retries": 3
+}

@@ -24,6 +24,7 @@ setup(name="cloudflow",
     #include_package_data=True,
     # DOESNT WORK data_files=[('configs', ['cloudflow/configs/*.config']),
     # DOESNT WORK ('jobs', ['cloudflow/jobs/*'])],
+    extras_require={'gcp': ['google-cloud-compute']},
     install_requires=[
         'boto3',
         'prefect',

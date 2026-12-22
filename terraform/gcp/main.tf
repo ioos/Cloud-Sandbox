@@ -48,7 +48,7 @@ resource "google_service_account" "head_node" {
   project      = var.project_id
   account_id   = "${local.nameprefix}-vm"
   display_name = "Sandbox head node identity"
-  description  = "No project roles: this setup VM does not provision workers or access private application data."
+  description  = "Head node identity for building worker boot images."
 
   depends_on = [google_project_service.required]
 }
@@ -104,8 +104,7 @@ resource "google_compute_instance" "head_node" {
 
   service_account {
     email = google_service_account.head_node.email
-    # OAuth scopes do not grant IAM permissions. No IAM roles are assigned to
-    # this identity; future workload access must be granted explicitly.
+    # OAuth scopes allow API access subject to the IAM grants in image-iam.tf.
     scopes = ["https://www.googleapis.com/auth/cloud-platform"]
   }
 

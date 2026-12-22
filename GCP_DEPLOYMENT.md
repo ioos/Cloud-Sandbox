@@ -6,9 +6,8 @@ adapting the Cloud Sandbox installation scripts. The existing
 
 The VM installs Git, Python 3, pip, wget, and CA certificates. It does **not** run
 `setup-instance.sh`, install Spack or AWS drivers, start Prefect, build images, or
-provision worker nodes. GCP cluster support is a later phase: add a
-`GCPCluster(Cluster)` implementation and integrate it with
-`cloudflow/cluster/ClusterFactory.py` after the head node setup is ready.
+provision worker nodes. Once the head is configured, use `GCPCluster` through
+`ClusterFactory` to launch temporary workers from the prepared image.
 
 ## Architecture and AWS differences
 
@@ -18,13 +17,13 @@ provision worker nodes. GCP cluster support is a later phase: add a
 | Regional VPC and zonal subnet, optionally reused | New global custom VPC and regional subnet | GCP VPCs have no VPC-wide CIDR; this first version creates its own network. |
 | Internet gateway and subnet route-table association | Default internet gateway route and external IPv4 on the VM | The route alone does not provide internet connectivity to a private-only VM. |
 | Separate ENI and optional Elastic IP | VM NIC with ephemeral external IPv4 | The address is released on stop and can change on restart. |
-| Security groups | Targeted VPC firewall rules | IAP reaches TCP 22. The cluster subnet reaches TCP 2049 on the head. |
+| Security groups | Targeted VPC firewall rules | IAP reaches SSH on the head. The cluster subnet reaches NFS on the head and SSH on workers. |
 | EC2 key pair | OS Login plus IAP SSH tunnel | Google identity and IAM authorize access; AWS key variables are not used. |
-| Instance role/profile with broad managed policies | Dedicated service account with no application roles | The VM cannot provision workers or access private buckets by default. Deployer and human login permissions are separate. |
+| Instance role/profile with broad managed policies | Dedicated head account for image creation and worker management | The head can snapshot its boot disk and manage worker VMs. Workers have no attached service account. |
 | Encrypted 28 GiB gp3 boot volume | Google-encrypted 30 GB standard persistent boot disk | Disk performance and pricing differ; the disk is deleted with the VM. |
 | Single-zone, unencrypted EFS and mount target | Separate 100 GiB balanced persistent disk exported by the head | Storage survives head replacement. Client access requires a running NFS server. |
 | EFA and cluster placement group | No HPC networking or placement policy | These have no direct small-VM substitution. |
-| User data installs the stack and creates an AMI | Minimal startup script with a success marker | GCP runs startup scripts on boot; repeats must be safe. Images are deferred. |
+| User data installs the stack and creates an AMI | Minimal startup script with a success marker | Guest bootstrap runs on boot. The separate setup script creates the worker image. |
 | Local deployment-info file and SCP provisioner | Terraform outputs and guest logs | No local-exec, automatic SSH, or known-host changes during Terraform operations. |
 | S3 backend and optional remote-state bootstrap | Independent local state in `terraform/gcp/` | No AWS state migration, S3 access, or GCS backend creation is needed. |
 
@@ -103,6 +102,9 @@ Compute Security Admin, Service Account Admin, and Service Account User. Scope
 creates that account, a restricted first deployment may need an administrator's
 separate approval/staging to grant that permission before VM creation. Do not
 give these deployer roles to the VM itself.
+
+The Terraform identity also needs permission to manage project custom roles
+and update the IAM policies on the project, head instance, boot disk, and subnet.
 
 Authentication alone does not grant SSH access. An administrator must ensure
 your user has the following access before the first login:
@@ -185,10 +187,11 @@ terraform show head-node.tfplan
 ```
 
 Plan and validation do not provision resources. The initial plan should contain
-four API enablement resources, one VPC, one subnet, one service account, two
-firewall rules, one VM, one data disk and one attachment (**12 resources**).
-An upgrade of the original head should add only the disk, attachment and NFS rule. Review every planned action; stop if
-there are unexpected existing resources, public SSH ingress, or broad IAM grants.
+four API enablement resources, one VPC, one subnet, one service account, three
+firewall rules, one VM, one data disk, one attachment, five custom roles, and
+six IAM grants (**24 resources**). Upgrading a head with NFS and image creation
+already configured adds three roles, three grants, and the worker SSH firewall
+rule. Review the plan for any VM or disk changes.
 Terraform can manage an already-enabled API without creating a second API.
 
 Local state is stored in `terraform/gcp/terraform.tfstate`, independently of AWS.
@@ -280,20 +283,19 @@ After configuring the NFS server below, `/save` on a fresh disk is root-owned. I
 there on the VM:
 
 ```bash
-sudo install -d -m 0750 -o "$(id -un)" -g "$(id -gn)" "/save/$(id -un)"
+sudo install -d -m 0750 -o "$(id -un)" -g "$(id -gn)" "/srv/nfs-data/save/$(id -un)"
 ```
 
-Rework `scripts/setup-instance.sh` and its helper scripts manually before running
-them: the AWS version installs AWS-specific drivers, uses AWS metadata and
-repositories, changes SELinux, and creates an AMI. Those steps are not portable
-as written. There is no automatic Spack or model installation in this phase.
+Configure NFS and review the image permissions below before running
+`scripts/setup-instance.sh`. Its final step creates a worker image automatically.
 
 ## Configure the head as an NFS server
 
 Terraform attaches the data disk. Run the guest setup manually from the repository
 on the head. The CIDR argument is the value of `terraform output -raw nfs_client_cidr`
 on the workstation. Examples below use the default subnet. The head exports the
-disk root over NFSv4/TCP to that subnet. Its directories are visible locally as
+XFS disk at `/srv/nfs-data` over NFSv4/TCP to that subnet. Both the head
+and workers access the export at `/mnt/nfs/fs1`. Its directories are visible as
 `/save`, `/com`, and `/ptmp`. Clients require the head to be running.
 
 ### Fresh head or reattachment
@@ -303,17 +305,81 @@ After the reviewed deployment, check the device and run:
 ```bash
 lsblk -f /dev/disk/by-id/google-nfs-data
 sudo bash scripts/setup-nfs-server.sh 10.0.0.0/24
+ls /save/
+findmnt -T /srv/nfs-data/save
 findmnt -T /save/
 sudo exportfs -v
 ```
 
 The script initializes a blank disk with XFS and mounts it by UUID at
-`/mnt/nfs/fs1`. It recognizes its own filesystem label on subsequent runs.
+`/srv/nfs-data`. It recognizes its own filesystem label on subsequent runs.
 A replacement head in the same zone can use the existing disk and the same setup
 command. Run it before the model installation. On a populated head, follow
 the migration below first.
 
-### Migrate an existing installation
+The script reads the head's private IPv4 address from Compute Engine metadata
+and writes it into the client mount entry. A cloned worker uses the same fstab.
+Its NFS server should be disabled, and `nofail` allows boot without the head's
+XFS disk. Access to `/save` triggers the NFS mount. A replacement head with a
+different private IP requires updating the client endpoint on existing nodes
+and in any worker image. On the head, use `/srv/nfs-data` for privileged file
+administration because the NFS export uses `root_squash`.
+
+### Manual cutover for a head already exporting XFS at `/mnt/nfs/fs1`
+
+This procedure reuses the attached disk and its contents. Before the cutover,
+record `findmnt --mountpoint /mnt/nfs/fs1` and `sudo blkid /dev/disk/by-id/google-nfs-data`.
+Confirm they identify the existing XFS data disk. Record the private endpoint and
+client CIDR from the Terraform outputs. Back up `/etc/fstab`,
+`/etc/exports.d/cloud-sandbox.exports`, and
+`/etc/systemd/system/nfs-server.service.d/cloud-sandbox.conf`.
+
+1. Pause jobs, stop services using the share, and unmount it on any clients.
+   Work from your home directory. Stop the server with
+   `sudo systemctl stop nfs-server`, then run `sudo umount /mnt/nfs/fs1`.
+   If the mount is busy, identify the processes with `sudo fuser -vm /mnt/nfs/fs1`
+   before continuing. Inspect the now-visible directory for boot-disk files
+   and preserve any you find before covering it again.
+2. Create an empty `/srv/nfs-data` directory. In `/etc/fstab`, change only the
+   mount path of the existing XFS entry and add the NFS entry below. Substitute
+   the actual UUID and private IP. Keep exactly one entry per mount point.
+
+   ```fstab
+   UUID=DATA_DISK_UUID /srv/nfs-data xfs defaults,nofail 0 0
+   HEAD_PRIVATE_IP:/ /mnt/nfs/fs1 nfs4 vers=4.2,proto=tcp,_netdev,nofail,x-systemd.automount 0 0
+   ```
+
+3. In the exports file, change the exported path to `/srv/nfs-data`, preserving
+   the subnet and export options. In the service drop-in, change the dependency
+   to `RequiresMountsFor=/srv/nfs-data`. Keep the existing symlinks from
+   `/save`, `/com`, and `/ptmp` into `/mnt/nfs/fs1`.
+4. Reload systemd, mount the backing disk, then verify its source, filesystem
+   type, and existing files before starting the server.
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo mount /srv/nfs-data
+   findmnt --mountpoint /srv/nfs-data
+   sudo ls /srv/nfs-data/save
+   ```
+
+5. Start the server before accessing the client path.
+
+   ```bash
+   sudo systemctl start nfs-server
+   sudo exportfs -rav
+   sudo systemctl start mnt-nfs-fs1.automount
+   ls /save/
+   findmnt -T /save/
+   ```
+
+   Expect `nfs4` from `HEAD_PRIVATE_IP:/` at `/mnt/nfs/fs1`. Verify access
+   as the model user before restarting jobs. For rollback, stop consumers,
+   stop the client mount and automount together, stop NFS, and unmount
+   `/srv/nfs-data`. Restore the three backed-up files, reload systemd, mount
+   the original XFS entry and restart NFS.
+
+### Migrate an installation that still uses boot-disk directories
 
 Inspect the actual paths before mounting anything over them:
 
@@ -370,14 +436,17 @@ exit
 
 As the model user, activate the existing Spack environment and test a model
 executable before resuming jobs. Keep the original directories until verified.
-For rollback before resuming writes, stop NFS, remove its cloud-sandbox export
-and the new mount entry from fstab, unmount the disk, remove the new `/save`
+For rollback before resuming writes, stop the client mount and automount, then
+stop NFS, remove the cloud-sandbox export and both new fstab entries, reload
+systemd and unmount the backing disk. Remove the new `/save`
 link and empty mount directory, and rename the preserved directories back.
 If jobs have written to the new disk, reconcile those files first.
 
 ### Verify access and grow the disk
 
-On a private client with `nfs-utils`, mount the value of
+On a cloned worker, access `/save/` to trigger its fstab mount and verify with
+`findmnt -T /save/`. On a separate private client without that fstab entry,
+install `nfs-utils` and mount the value of
 `terraform output -raw nfs_endpoint` at `/mnt/nfs/fs1`. For example:
 
 ```bash
@@ -393,9 +462,173 @@ access again. A stopped head retains the disk and interrupts client access.
 
 To expand, take a snapshot, increase `nfs_disk_size_gb`, and review a plan that
 grows the existing disk in place. After applying the approved resize, run
-`sudo xfs_growfs /mnt/nfs/fs1` and `df -h /mnt/nfs/fs1` on the head. The disk
+`sudo xfs_growfs /srv/nfs-data` and `df -h /srv/nfs-data` on the head. The disk
 can grow online. Moving to a smaller disk requires a separate data migration.
 [Compute Engine disk resizing](https://docs.cloud.google.com/compute/docs/disks/resize-persistent-disk)
+
+## Create a GCP compute-node image
+
+Run image creation on the configured head once the NFS cutover is complete.
+The script captures the running head's **boot disk only**. Finish package
+updates and other boot-disk writes first. The snapshot includes local home
+directories and any SSH keys stored there. Keep image and snapshot access
+restricted to trusted principals. Data under `/save`, `/com` and `/ptmp` stays
+on the shared disk.
+
+### Authentication and prerequisites
+
+The head uses the Compute Engine metadata service to discover its project,
+zone and instance. The Google Python SDK uses Application Default Credentials
+(ADC). On a standard head, this uses the attached service account. Find that
+account on your workstation with `terraform -chdir=terraform/gcp output -raw service_account_email`.
+Terraform supplies the cloud-platform OAuth scope and grants the attached service
+account the permissions below. The instance lookup is scoped to the head, and
+the disk snapshot permission is scoped to its boot disk. The snapshot, image,
+and global operation permissions are granted at project scope.
+
+| Purpose | Permissions |
+| --- | --- |
+| Identify the head's boot disk | `compute.instances.get` |
+| Snapshot that disk | `compute.disks.createSnapshot` |
+| Create and inspect labeled snapshots | `compute.snapshots.create`, `compute.snapshots.setLabels`, `compute.snapshots.get` |
+| Use a snapshot as the image source | `compute.snapshots.useReadOnly` |
+| Create and verify labeled images | `compute.images.create`, `compute.images.setLabels`, `compute.images.get` |
+| Wait for global operations | `compute.globalOperations.get` |
+
+If image creation fails with a missing `compute.instances.get` permission on an
+existing head, plan the IAM update from the same Terraform working directory
+and state used to deploy it:
+
+```bash
+terraform -chdir=terraform/gcp plan -var-file=my.tfvars -out=image-iam.tfplan
+terraform -chdir=terraform/gcp show image-iam.tfplan
+```
+
+On the first apply, Google may reject a binding with `Role ... does not exist
+in the resource's hierarchy` while the new custom role is propagating. If the
+role was created, give it a few minutes, then generate and review a fresh plan.
+Terraform retains successful changes from the partial apply, so the new plan
+should show only the remaining grants.
+
+After applying the reviewed IAM changes, allow time for the grants to propagate
+and rerun `scripts/create_image.sh` on the head. IAM changes take effect on the
+attached service account without a VM restart.
+
+The shell script installs `google-cloud-compute` with the active Python 3
+interpreter if the import fails. To prepare it in advance, run
+`python3 -m pip install google-cloud-compute`. The caller needs sudo access
+to manage service enablement.
+
+### Automatic and manual captures
+
+From the repository's `scripts` directory, `./setup-instance.sh` runs the full
+installation and invokes `create_image.sh` at the end. For later boot-disk
+changes run just one of these commands on the head:
+
+```bash
+./create_image.sh
+# Or supply a unique name prefix and a project label.
+./create_image.sh rocky10-models-v2 IOOS-Cloud-Sandbox
+```
+
+Manual capture defaults to a UTC timestamp in the name. Custom names become
+lowercase, use hyphens for unsupported characters, and receive a `-node` suffix.
+The snapshot and image use the same name in their respective collections.
+The script prints the image reference and saves it to `~/image-id-<timestamp>`
+once the image is ready. For example, the second command produces
+`projects/gcp-ioos-sandbox/global/images/rocky10-models-v2-node` in the example project.
+
+The script assumes both services are normally enabled and running. It temporarily
+disables boot enablement for `prefect-server` and `nfs-server` while both keep
+running. After `sync`, the wrapper calls `create_image.py` once to identify the
+boot disk, take a snapshot, and build the image. When the image is ready, the
+wrapper re-enables both services on the head. An exit trap handles ordinary
+failures and interruptions.
+After an abrupt shutdown or a failed restore, check the head with
+`systemctl is-enabled nfs-server prefect-server` and restore boot enablement
+with `sudo systemctl enable nfs-server prefect-server`.
+
+### Verify the image and manage snapshots
+
+From an authorized workstation, substitute the name printed by your run:
+
+```bash
+gcloud compute images describe rocky10-models-v2-node --project=gcp-ioos-sandbox \
+  --format='yaml(status,sourceSnapshot,guestOsFeatures)'
+gcloud compute snapshots describe rocky10-models-v2-node --project=gcp-ioos-sandbox \
+  --format='yaml(status,sourceDisk)'
+```
+
+Check for `READY` and verify the snapshot source is the head's boot disk.
+On a test worker confirm `systemctl is-enabled nfs-server prefect-server`
+reports both disabled. The inherited XFS entry has `nofail`. Run
+`ls /save/environments` to trigger the client automount, then verify
+`findmnt -T /save/environments` reports NFSv4 from the head's private IP.
+
+Both artifacts incur storage charges and are managed outside Terraform.
+If image registration fails, check for a retained snapshot before retrying
+with a fresh name. After verifying the image and deciding the snapshot can
+be retired, an operator with `compute.snapshots.delete` can remove it with
+`gcloud compute snapshots delete rocky10-models-v2-node --project=gcp-ioos-sandbox`.
+The image has its own lifecycle.
+[Compute Engine custom images](https://docs.cloud.google.com/compute/docs/images/create-custom)
+
+## Test two private Compute Engine workers
+
+### Prepare the deployment on the workstation
+
+From the repository root, review the worker permissions and firewall rule.
+
+```bash
+terraform -chdir=terraform/gcp plan -var-file=my.tfvars -out=workers.tfplan
+terraform -chdir=terraform/gcp show workers.tfplan
+python3 terraform/gcp/gcp-plan-check.py workers.tfplan
+```
+
+Once approved, run `terraform -chdir=terraform/gcp apply workers.tfplan`.
+Use `terraform -chdir=terraform/gcp output` to get the project, zone,
+`subnet_id`, and `worker_tag` for your deployment. The tag also sets the
+worker name prefix used by the IAM conditions. The head can create VMs and
+disks, use the sandbox subnet and images ending in `-node`, and inspect
+and delete workers with that prefix in the configured zone.
+
+### Run the standalone test on the head
+
+Use the same Linux account that prepared the worker image. From the updated
+checkout, copy the sample config and edit your local copy.
+
+```bash
+cp cluster.configs/IOOS/test.gcp ~/test.gcp
+ls -t ~/image-id-*
+```
+
+Set `image_id` in `~/test.gcp` to the full image reference inside the desired
+image ID file. Match the Terraform outputs for `project_id`, `zone`
+(`availability_zone`), `subnet_id`, and `worker_tag`. Set `region` to the
+subnet's region. The example requests two `e2-standard-2` VMs with one
+process per node (`PPN`). The default `minutes_max` is 60 per worker,
+including startup time. Compute Engine deletes each VM at its time limit.
+
+The test launches **billable workers**. Run it with the Python environment
+used for image creation, which includes `google-cloud-compute`.
+
+```bash
+python3 -m cloudflow.cluster.test_gcp ~/test.gcp
+```
+
+The test waits for noninteractive SSH with `~/.ssh/id_rsa`, compares the
+numeric UID, GID, and NFS export at `/save` against the head, and checks SSH
+between workers in both directions. It deletes the workers on exit. Each
+worker's boot disk has automatic deletion enabled.
+
+Workers accept SSH from the private cluster subnet on TCP 22. For debugging,
+connect to the head over IAP and use the worker's logged private address.
+OS Login must authorize your user on the workers. A grant scoped to the head
+alone covers only the head. OS Login ignores project metadata keys, and the
+cloned `authorized_keys` file alone may not authorize an OS Login user.
+The test uses the existing key without registering it with Google. On a
+login failure, check the reported SSH error and OS Login access before
+retrying. [OS Login authentication](https://docs.cloud.google.com/compute/docs/oslogin)
 
 ## Testing after an approved deployment
 
@@ -471,7 +704,8 @@ Only when approved, execute that saved destroy plan:
 terraform -chdir=terraform/gcp apply destroy.tfplan
 ```
 
-This removes this root's VM, boot disk, NFS data disk, attachment, firewalls, subnet, VPC, and service account.
+This removes this root's VM, boot disk, NFS data disk, attachment, firewalls,
+subnet, VPC, service account, custom roles, and IAM grants.
 Project APIs remain enabled. Human IAM bindings managed separately may need
 separate administrator cleanup. The GCP project and billing account are retained;
 AWS resources/state are unaffected. Retain local state until cleanup is verified.

@@ -4,7 +4,6 @@ import json
 import logging
 import inspect
 
-from cloudflow.cluster.AWSCluster  import AWSCluster
 from cloudflow.cluster.LocalCluster  import LocalCluster
 
 __copyright__ = "Copyright © 2023 RPS Group, Inc. All rights reserved."
@@ -43,6 +42,7 @@ class ClusterFactory:
         provider = cfdict['platform']
 
         if provider == 'AWS':
+            from cloudflow.cluster.AWSCluster import AWSCluster
 
             log.info(f'Attempting to make a new cluster : {provider}')
             try:
@@ -51,8 +51,14 @@ class ClusterFactory:
                 log.exception('Could not create cluster: ' + str(e))
                 raise
 
+        elif provider == 'GCP':
+            from cloudflow.cluster.GCPCluster import GCPCluster
+            newcluster = GCPCluster(configfile)
+
         elif provider == 'Local':
             newcluster = LocalCluster(configfile)
+        else:
+            raise ValueError(f'Unsupported cluster platform: {provider}')
 
         log.info(f"Created new {provider} cluster")
         return newcluster
