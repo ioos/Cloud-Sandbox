@@ -329,7 +329,10 @@ if ipaddress.IPv4Address(sys.argv[1]) not in ipaddress.IPv4Network(sys.argv[2]):
   fi
   stat "$client_mount/save" > /dev/null
   local active_source
-  active_source=$(findmnt -n -o SOURCE -T "$client_mount/save")
+  # Exclude the systemd autofs trigger when checking the active export.
+  if ! active_source=$(findmnt -rn -t nfs,nfs4 -o SOURCE -T "$client_mount/save"); then
+    fail "could not find an active NFS mount at $client_mount/save"
+  fi
   if [[ "$active_source" != "$nfs_source" ]]; then
     fail "expected $nfs_source at $client_mount, found $active_source"
   fi

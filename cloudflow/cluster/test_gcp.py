@@ -16,16 +16,20 @@ def check_workers(cluster):
 
     # Accessing /save triggers the NFS automount inherited from the head.
     os.stat('/save/')
-    mount = subprocess.check_output(
-        ['findmnt', '-n', '-o', 'FSTYPE,SOURCE', '-T', '/save/'], text=True
-    ).strip()
-    if mount.split()[0] not in ('nfs', 'nfs4'):
-        raise RuntimeError(f'Expected NFS on the head at /save, found {mount}')
+    # systemd can list its autofs trigger alongside the active NFS export.
+    find_nfs = 'findmnt -rn -t nfs,nfs4 -o SOURCE -T /save/'
+    try:
+        mount = subprocess.check_output(find_nfs.split(), text=True).strip()
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError('Could not find an active NFS mount at /save on the head') from error
 
     for host, peer in [(first, second), (second, first)]:
         # Match numeric identities as well as the export used by the head.
-        command = 'set -e; id -u; id -g; stat /save/ >/dev/null; findmnt -n -o FSTYPE,SOURCE -T /save/'
-        output = subprocess.check_output(MPI_SSH + [host, command], timeout=45, text=True)
+        command = f'set -e; id -u; id -g; stat /save/ >/dev/null; {find_nfs}'
+        try:
+            output = subprocess.check_output(MPI_SSH + [host, command], timeout=45, text=True)
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(f'Could not verify the user and NFS mount at /save on {host}') from error
         if output.strip().splitlines() != [str(os.getuid()), str(os.getgid()), mount]:
             raise RuntimeError(f'Unexpected UID, GID or NFS mount on {host}: {output}')
         print(f'{host} uses the head user and {mount}', flush=True)
