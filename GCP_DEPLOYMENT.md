@@ -617,6 +617,73 @@ rich rules for both runtime and permanent configuration. If the worker
 image needs guest firewall changes, refresh it before launching new workers.
 Keep the additional data ports closed on the head.
 
+### Register your MPI SSH public key with OS Login
+
+Complete this step before either worker test or an MPI workflow. An
+administrator must grant your account OS Login access covering the workers
+(`roles/compute.osLogin` is sufficient for ordinary SSH access). You register
+the key yourself using the Google account you use to log in to the head.
+
+On your **workstation**, start at the repository root. Confirm the active
+account before running the [registration script](terraform/gcp/mpi_pubkey_get_register.sh).
+Run it from `terraform/gcp` so it reads the deployed head's Terraform outputs.
+
+```bash
+cd terraform/gcp
+gcloud auth list --filter=status:ACTIVE
+bash -e mpi_pubkey_get_register.sh
+```
+
+The script copies `~/.ssh/id_rsa.pub` from the head through IAP, prints its
+fingerprint, registers it for **24 hours**, and lists your OS Login keys.
+The `-e` option stops the script if the copy fails, preventing registration
+of a stale file in `/tmp`. Check the expiration in the final output.
+
+Before an unattended run, check that the registration covers all planned SSH
+connections, including later worker launches. Rerun the script when it expires.
+If you regenerate the MPI key pair, rerun the script and refresh the worker
+image so workers use the matching key pair.
+
+#### Manual registration with fingerprint comparison
+
+The script registers the key immediately. To compare fingerprints before
+registration, use the manual steps below instead.
+
+On the **head node**, from any directory, check the fingerprint of the MPI
+public key created during setup.
+
+```bash
+ssh-keygen -lf ~/.ssh/id_rsa.pub
+```
+
+On your **workstation**, from the repository root, confirm the active account
+and copy only the public key from the head through IAP. Keep the private key
+`~/.ssh/id_rsa` on the cluster.
+
+```bash
+gcloud auth list --filter=status:ACTIVE
+head_node=$(terraform -chdir=terraform/gcp output -raw instance_name)
+project_id=$(terraform -chdir=terraform/gcp output -raw project_id)
+zone=$(terraform -chdir=terraform/gcp output -raw availability_zone)
+
+gcloud compute scp "${head_node}:~/.ssh/id_rsa.pub" /tmp/mpi_id_rsa.pub \
+    --project="$project_id" --zone="$zone" --tunnel-through-iap
+ssh-keygen -lf /tmp/mpi_id_rsa.pub
+```
+
+Confirm the fingerprints match. Then run these commands on your
+**workstation** to register the key for 24 hours and check its expiration.
+
+```bash
+gcloud compute os-login ssh-keys add \
+    --key-file=/tmp/mpi_id_rsa.pub \
+    --ttl=24h
+
+gcloud compute os-login ssh-keys list
+```
+
+[OS Login SSH keys](https://docs.cloud.google.com/sdk/gcloud/reference/compute/os-login/ssh-keys/add)
+
 ### Run the standalone test on the head
 
 Use the same Linux account that prepared the worker image. From the updated
@@ -651,9 +718,10 @@ connect to the head over IAP and use the worker's logged private address.
 OS Login must authorize your user on the workers. A grant scoped to the head
 alone covers only the head. OS Login ignores project metadata keys, and the
 cloned `authorized_keys` file alone may not authorize an OS Login user.
-The test uses the existing key without registering it with Google. On a
-login failure, check the reported SSH error and OS Login access before
-retrying. [OS Login authentication](https://docs.cloud.google.com/compute/docs/oslogin)
+If you see `Permission denied (publickey,...)`, check the
+[MPI key registration and expiration](#register-your-mpi-ssh-public-key-with-os-login)
+and your worker IAM access before retrying.
+[OS Login authentication](https://docs.cloud.google.com/compute/docs/oslogin)
 
 ### Verify Intel MPI on the head
 
