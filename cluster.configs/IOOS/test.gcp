@@ -6,7 +6,7 @@
   "nodeType": "e2-standard-2",
   "nodeCount": 2,
   "PPN": 1,
-  "image_id": "projects/gcp-ioos-sandbox/global/images/IMAGE_NAME",
+  "image_id": "projects/gcp-ioos-sandbox/global/images/ioos-cloud-sandbox-20261222-01-52-node",
   "subnet_id": "projects/gcp-ioos-sandbox/regions/us-east1/subnetworks/rocky10-headnode-subnet",
   "worker_tag": "rocky10-headnode-worker",
   "tags": [
