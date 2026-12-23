@@ -105,21 +105,29 @@ class GCPCluster(Cluster):
             labels[key] = re.sub('[^a-z0-9_-]', '-', tag['Value'].lower())[:63]
         labels['cloudflow_run'] = self.run_id
 
+        # H4D requires Hyperdisk Balanced and a gVNIC for standard networking.
+        is_h4d = self.nodeType.startswith('h4d-')
+        disk_type = 'hyperdisk-balanced' if is_h4d else 'pd-balanced'
         boot_disk = compute.AttachedDisk(
             boot=True,
             auto_delete=True,
             initialize_params=compute.AttachedDiskInitializeParams(
                 source_image=self.image_id,
-                disk_type=f'zones/{self.zone}/diskTypes/pd-balanced',
+                disk_type=f'zones/{self.zone}/diskTypes/{disk_type}',
             ),
         )
         # An interface without an access config receives only an internal IP.
         interface = compute.NetworkInterface(subnetwork=self.subnet_id)
+        if is_h4d:
+            interface.nic_type = 'GVNIC'
         scheduling = compute.Scheduling(
             provisioning_model='STANDARD',
             max_run_duration=compute.Duration(seconds=self.minutes_max * 60),
             instance_termination_action='DELETE',
         )
+        if is_h4d:
+            # H4D cannot live-migrate during host maintenance.
+            scheduling.on_host_maintenance = 'TERMINATE'
         return compute.Instance(
             name=name,
             machine_type=f'zones/{self.zone}/machineTypes/{self.nodeType}',
