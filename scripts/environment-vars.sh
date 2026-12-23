@@ -34,17 +34,7 @@ export INTEL_MPI_VER=2021.13
 
 export ESMF_VER=8.9.1
 
-detect_cloud_provider() {
-    local vendor
-    vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)
-
-    case "${vendor}" in
-        *Google*)     echo "gcp" ;;
-        *Amazon*)     echo "aws" ;;
-        *Microsoft*)  echo "azure" ;;
-        *)            echo "unknown" ;;
-    esac
-}
+source "$(dirname "${BASH_SOURCE[0]}")/../cloudflow/utils/cloud_provider.sh" || return 1
 export CLOUD_PROVIDER="$(detect_cloud_provider)"
 
 # NOTE: Changing SPACK_DIR will still modify files in /etc/spack if using --scope system in spack commands

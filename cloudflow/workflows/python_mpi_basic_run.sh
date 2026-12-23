@@ -16,6 +16,8 @@ SECONDS=0
 # your Python environment as well as the respective
 # libraries linked to the MPI executables
 module purge
+source "$(dirname "${BASH_SOURCE[0]}")/mpi_fabric.sh" || exit 1
+configure_mpi_fabric
 
 module load intel-oneapi-compilers/2024.2.1-none-none-r2buaru
 module load esmf/8.9.1-intel-oneapi-compilers-2024.2.1-xxuz5xf
@@ -26,15 +28,7 @@ export I_MPI_JOB_ABORT_SIGNAL=9
 # Ensure the job terminates immediately if any process exits with a non-zero status
 export I_MPI_JOB_TIMEOUT_SIGNAL=9
 
-# System Paths: Point dynamic linker and Libfabric to AWS EFA libraries
-export LD_LIBRARY_PATH="/opt/amazon/efa/lib64:$LD_LIBRARY_PATH"
-export FI_PROVIDER_PATH="/opt/amazon/efa/lib64/libfabric"
-
-# Fabric Control: Force Intel MPI to use AWS system Libfabric over EFA
-export I_MPI_OFI_LIBRARY_INTERNAL=0
-export FI_PROVIDER="efa"
-export I_MPI_FABRICS="ofi"
-export I_MPI_OFI_PROVIDER="efa"
+configure_mpi_fabric
 
 # Instructs Intel MPI to continuously check socket connection health
 export I_MPI_HEARTBEAT=1

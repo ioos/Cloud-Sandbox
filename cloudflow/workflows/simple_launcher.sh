@@ -16,12 +16,6 @@ if [ $# -lt 8 ] ; then
   exit 1
 fi
 
-export I_MPI_OFI_LIBRARY_INTERNAL=0   # Using AWS EFA Fabric on AWS
-export FI_PROVIDER=efa
-export I_MPI_FABRICS=shm:ofi  # default
-export I_MPI_OFI_PROVIDER=efa
-export I_MPI_DEBUG=1      # Will output the details of the fabric being used
-
 # This was created to launch a job via Python
 # The Python scripts create the cluster on-demand
 # and submits this job with the list of hosts available.
@@ -66,6 +60,8 @@ if [ $openmpi -eq 1 ]; then
   export MPIOPTS="-host $HOSTS -np $NPROCS -npernode $PPN -oversubscribe"
   #export MPIOPTS="-launch-agent ssh -host $HOSTS -n $NPROCS -npernode $PPN"
 elif [ $impi -eq 1 ]; then
+  source "$(dirname "${BASH_SOURCE[0]}")/mpi_fabric.sh" || exit 1
+  configure_mpi_fabric shm:ofi
   export MPIOPTS="-launcher ssh -hosts $HOSTS -np $NPROCS -ppn $PPN"
   export I_MPI_DEBUG=0
 else
@@ -85,6 +81,7 @@ case $APP in
 
     module use -a $SAVEDIR/modulefiles
     module load intel_x86_64.impi_2021.12.1
+    configure_mpi_fabric shm:ofi
     # mpiexec --machinefile $PBS_NODEFILE -np $CPUS ./fvcom --casename=necofs_cold --LOGFILE=tide.out
     echo "Calling: mpirun $MPIOPTS $EXEC --casename=$APP --LOGFILE=$APP.out"
     starttime=`date +%R`

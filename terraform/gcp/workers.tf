@@ -5,7 +5,7 @@ locals {
   worker_operator = "serviceAccount:${google_service_account.head_node.email}"
 }
 
-# GCPCluster uses this tag for private SSH and as the start of every VM name.
+# GCPCluster uses this tag for private SSH and MPI and as the start of every VM name.
 output "worker_tag" {
   value = local.worker_tag
 }
@@ -21,6 +21,37 @@ resource "google_compute_firewall" "worker_ssh" {
   allow {
     protocol = "tcp"
     ports    = ["22"]
+  }
+}
+
+# Keep these ranges in sync with cloudflow/workflows/mpi_fabric.sh.
+# Hydra proxies on the workers connect back to mpirun on the head.
+resource "google_compute_firewall" "head_mpi" {
+  project                 = var.project_id
+  name                    = "${local.nameprefix}-head-mpi"
+  network                 = google_compute_network.sandbox.id
+  direction               = "INGRESS"
+  source_ranges           = [google_compute_subnetwork.sandbox.ip_cidr_range]
+  target_service_accounts = [google_service_account.head_node.email]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["20000-20999"]
+  }
+}
+
+# Workers also exchange rank data over the libfabric TCP provider.
+resource "google_compute_firewall" "worker_mpi" {
+  project       = var.project_id
+  name          = "${local.worker_tag}-mpi"
+  network       = google_compute_network.sandbox.id
+  direction     = "INGRESS"
+  source_ranges = [google_compute_subnetwork.sandbox.ip_cidr_range]
+  target_tags   = [local.worker_tag]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["20000-20999", "21000-21999"]
   }
 }
 

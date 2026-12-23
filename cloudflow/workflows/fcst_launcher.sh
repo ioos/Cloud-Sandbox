@@ -15,31 +15,6 @@ if [ $# -lt 8 ] ; then
   exit 1
 fi
 
-# Note: module load might reset I_MPI options to their default values
-#       set these values AFTER loading modules
-#       older intel MPI fabric does not work on hpc8a
-
-#export I_MPI_OFI_LIBRARY_INTERNAL=1   # 0: use aws efa fabric 1: use intel efa fabric
-export I_MPI_OFI_LIBRARY_INTERNAL=0   # 0: use aws efa fabric 1: use intel efa fabric
-
-export FI_PROVIDER=efa
-export I_MPI_FABRICS=ofi
-export I_MPI_OFI_PROVIDER=efa
-export I_MPI_DEBUG=1
-
-export LD_LIBRARY_PATH="/opt/amazon/efa/lib64:$LD_LIBRARY_PATH"
-export FI_PROVIDER_PATH=/opt/amazon/efa/lib64/libfabric
-
-# module load libfabric-aws
-
-# LiveOcean
-#export I_MPI_OFI_LIBRARY_INTERNAL=1  # Use intel's fabric library
-#export I_MPI_OFI_PROVIDER=efa
-#export I_MPI_FABRICS=ofi
-#export I_MPI_DEBUG=1      # Will output the details of the fabric being used
-#export I_MPI_DEBUG=4      # Will output task mapping
-#export FI_PROVIDER=efa
-
 # This was created to launch a job via Python
 # The Python scripts create the cluster on-demand
 # and submits this job with the list of hosts available.
@@ -94,6 +69,8 @@ if [ $openmpi -eq 1 ]; then
   export MPIOPTS="-host $HOSTS -np $NPROCS -npernode $PPN -oversubscribe"
   #export MPIOPTS="-launch-agent ssh -host $HOSTS -n $NPROCS -npernode $PPN"
 elif [ $impi -eq 1 ]; then
+  source "$(dirname "${BASH_SOURCE[0]}")/mpi_fabric.sh" || exit 1
+  configure_mpi_fabric
   export MPIOPTS="-launcher ssh -hosts $HOSTS -np $NPROCS -ppn $PPN"
   export I_MPI_DEBUG=0
 else
@@ -172,16 +149,8 @@ case $APP in
     #TODO: make this part of the job config
     module load $MODULEFILE
 
-    #export I_MPI_OFI_LIBRARY_INTERNAL=1   # 0: use aws efa fabric 1: use intel efa fabric
-    export I_MPI_OFI_LIBRARY_INTERNAL=0   # 0: use aws efa fabric 1: use intel efa fabric
-
-    export FI_PROVIDER=efa
-    export I_MPI_FABRICS=ofi
-    export I_MPI_OFI_PROVIDER=efa
+    configure_mpi_fabric
     export I_MPI_DEBUG=1
-
-    export LD_LIBRARY_PATH="/opt/amazon/efa/lib64:$LD_LIBRARY_PATH"
-    export FI_PROVIDER_PATH=/opt/amazon/efa/lib64/libfabric
 
     #echo "Patrick testing oversubscribed nodes"
     #export MPIOPTS="-launcher ssh -hosts $HOSTS -np 768 -ppn 64"
@@ -221,10 +190,7 @@ case $APP in
 
     module list
 
-    export I_MPI_OFI_LIBRARY_INTERNAL=0   # 0: use aws library, 1: use intel library
-    export I_MPI_OFI_PROVIDER=efa
-    export I_MPI_FABRICS=ofi
-    export FI_PROVIDER=efa
+    configure_mpi_fabric
     export I_MPI_DEBUG=1      # Will output the details of the fabric being used
 
     # mpiexec --machinefile $PBS_NODEFILE -np $CPUS ./fvcom --casename=necofs_cold --LOGFILE=tide.out

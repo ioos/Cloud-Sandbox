@@ -8,6 +8,8 @@ set -u       # forces exit on undefined variables
 
 # Load the available modules on the head node
 module purge
+source "$(dirname "${BASH_SOURCE[0]}")/mpi_fabric.sh" || exit 1
+configure_mpi_fabric
 module use -a /mnt/efs/fs1/save/environments/spack.v0.22.5/share/spack/modules/linux-rhel8-x86_64
 
 module load intel-oneapi-compilers/2023.1.0-gcc-11.2.1-3rbcwfi
@@ -23,15 +25,7 @@ export I_MPI_JOB_ABORT_SIGNAL=9
 # Ensure the job terminates immediately if any process exits with a non-zero status
 export I_MPI_JOB_TIMEOUT_SIGNAL=9
 
-# System Paths: Point dynamic linker and Libfabric to AWS EFA libraries
-export LD_LIBRARY_PATH="/opt/amazon/efa/lib64:$LD_LIBRARY_PATH"
-export FI_PROVIDER_PATH="/opt/amazon/efa/lib64/libfabric"
-
-# Fabric Control: Force Intel MPI to use AWS system Libfabric over EFA
-export I_MPI_OFI_LIBRARY_INTERNAL=0
-export FI_PROVIDER="efa"
-export I_MPI_FABRICS="ofi"
-export I_MPI_OFI_PROVIDER="efa"
+configure_mpi_fabric
 
 # Instructs Intel MPI to continuously check socket connection health
 export I_MPI_HEARTBEAT=1

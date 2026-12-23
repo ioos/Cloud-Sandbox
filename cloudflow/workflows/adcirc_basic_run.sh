@@ -6,6 +6,8 @@ set -u       # forces exit on undefined variables
 
 # Load the available modules on the head node
 module purge
+source "$(dirname "${BASH_SOURCE[0]}")/mpi_fabric.sh" || exit 1
+configure_mpi_fabric
 module use -a /mnt/efs/fs1/save/environments/spack.v0.22.5/share/spack/modules/linux-rhel8-x86_64
 
 module load intel-oneapi-compilers/2023.1.0-gcc-11.2.1-3rbcwfi
@@ -14,15 +16,7 @@ module load hdf5/1.14.3-intel-2021.9.0-jjst2zs
 module load netcdf-c/4.9.2-intel-2021.9.0-vkckbzk
 module load netcdf-fortran/4.6.1-intel-2021.9.0-cpxxwci
 
-# System Paths: Point dynamic linker and Libfabric to AWS EFA libraries
-export LD_LIBRARY_PATH="/opt/amazon/efa/lib64:$LD_LIBRARY_PATH"
-export FI_PROVIDER_PATH="/opt/amazon/efa/lib64/libfabric"
-
-# Fabric Control: Force Intel MPI to use AWS system Libfabric over EFA
-export I_MPI_OFI_LIBRARY_INTERNAL=0
-export FI_PROVIDER="efa"
-export I_MPI_FABRICS="ofi"
-export I_MPI_OFI_PROVIDER="efa"
+configure_mpi_fabric
 
 # Force Hydra to send a SIGKILL (9) instead of a SIGTERM (15) to all ranks
 export I_MPI_JOB_ABORT_SIGNAL=9

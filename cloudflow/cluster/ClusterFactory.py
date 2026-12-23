@@ -6,7 +6,7 @@ import inspect
 
 from cloudflow.cluster.LocalCluster  import LocalCluster
 
-__copyright__ = "Copyright © 2023 RPS Group, Inc. All rights reserved."
+__copyright__ = "Copyright © 2026 Tetra Tech, Inc. All rights reserved."
 __license__ = "BSD 3-Clause"
 
 debug = False

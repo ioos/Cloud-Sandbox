@@ -17,12 +17,12 @@ provision worker nodes. Once the head is configured, use `GCPCluster` through
 | Regional VPC and zonal subnet, optionally reused | New global custom VPC and regional subnet | GCP VPCs have no VPC-wide CIDR; this first version creates its own network. |
 | Internet gateway and subnet route-table association | Default internet gateway route and external IPv4 on the VM | The route alone does not provide internet connectivity to a private-only VM. |
 | Separate ENI and optional Elastic IP | VM NIC with ephemeral external IPv4 | The address is released on stop and can change on restart. |
-| Security groups | Targeted VPC firewall rules | IAP reaches SSH on the head. The cluster subnet reaches NFS on the head and SSH on workers. |
+| Security groups | Targeted VPC firewall rules | IAP reaches SSH on the head. The cluster subnet reaches NFS on the head, SSH on workers and MPI on both. |
 | EC2 key pair | OS Login plus IAP SSH tunnel | Google identity and IAM authorize access; AWS key variables are not used. |
 | Instance role/profile with broad managed policies | Dedicated head account for image creation and worker management | The head can snapshot its boot disk and manage worker VMs. Workers have no attached service account. |
 | Encrypted 28 GiB gp3 boot volume | Google-encrypted 30 GB standard persistent boot disk | Disk performance and pricing differ; the disk is deleted with the VM. |
 | Single-zone, unencrypted EFS and mount target | Separate 100 GiB balanced persistent disk exported by the head | Storage survives head replacement. Client access requires a running NFS server. |
-| EFA and cluster placement group | No HPC networking or placement policy | These have no direct small-VM substitution. |
+| EFA and cluster placement group | Intel MPI over private TCP | Standard VM networking with shared memory inside each VM. No placement policy required. |
 | User data installs the stack and creates an AMI | Minimal startup script with a success marker | Guest bootstrap runs on boot. The separate setup script creates the worker image. |
 | Local deployment-info file and SCP provisioner | Terraform outputs and guest logs | No local-exec, automatic SSH, or known-host changes during Terraform operations. |
 | S3 backend and optional remote-state bootstrap | Independent local state in `terraform/gcp/` | No AWS state migration, S3 access, or GCS backend creation is needed. |
@@ -187,11 +187,11 @@ terraform show head-node.tfplan
 ```
 
 Plan and validation do not provision resources. The initial plan should contain
-four API enablement resources, one VPC, one subnet, one service account, three
+four API enablement resources, one VPC, one subnet, one service account, five
 firewall rules, one VM, one data disk, one attachment, five custom roles, and
-six IAM grants (**24 resources**). Upgrading a head with NFS and image creation
-already configured adds three roles, three grants, and the worker SSH firewall
-rule. Review the plan for any VM or disk changes.
+six IAM grants (**26 resources**). Upgrading a deployment that already has
+worker SSH and permissions should add only `head_mpi` and `worker_mpi`.
+Investigate any VM or disk changes before applying.
 Terraform can manage an already-enabled API without creating a second API.
 
 Local state is stored in `terraform/gcp/terraform.tfstate`, independently of AWS.
@@ -577,7 +577,7 @@ The image has its own lifecycle.
 
 ### Prepare the deployment on the workstation
 
-From the repository root, review the worker permissions and firewall rule.
+From the repository root, review the worker permissions and firewall rules.
 
 ```bash
 terraform -chdir=terraform/gcp plan -var-file=my.tfvars -out=workers.tfplan
@@ -591,6 +591,31 @@ Use `terraform -chdir=terraform/gcp output` to get the project, zone,
 worker name prefix used by the IAM conditions. The head can create VMs and
 disks, use the sandbox subnet and images ending in `-node`, and inspect
 and delete workers with that prefix in the configured zone.
+
+### Private MPI connectivity
+
+The head runs `mpirun` and the model ranks run on workers. SSH starts the
+remote processes. Intel MPI then needs additional TCP connections. Both
+rules accept traffic only from the sandbox subnet.
+
+| Target | TCP ports | Purpose |
+| --- | --- | --- |
+| Head service account | 20000–20999 | Hydra connections back to the launcher |
+| Worker network tag | 20000–20999 and 21000–21999 | Hydra process management and libfabric rank traffic |
+
+Keep the rules aligned with `I_MPI_PORT_RANGE` and
+`FI_TCP_PORT_LOW_RANGE` / `FI_TCP_PORT_HIGH_RANGE` in
+[`mpi_fabric.sh`](cloudflow/workflows/mpi_fabric.sh). The VPC rules do
+not require a new image or a head restart.
+
+On the head and workers, check `systemctl is-active firewalld`. If active,
+inspect the NIC's zone with `sudo firewall-cmd --get-active-zones` and its
+rules with `sudo firewall-cmd --zone=ZONE --list-all`. Allow only the TCP
+ranges above for each role, using the source CIDR from the workstation's
+`terraform -chdir=terraform/gcp output -raw nfs_client_cidr`. Use source-scoped
+rich rules for both runtime and permanent configuration. If the worker
+image needs guest firewall changes, refresh it before launching new workers.
+Keep the additional data ports closed on the head.
 
 ### Run the standalone test on the head
 
@@ -629,6 +654,58 @@ cloned `authorized_keys` file alone may not authorize an OS Login user.
 The test uses the existing key without registering it with Google. On a
 login failure, check the reported SSH error and OS Login access before
 retrying. [OS Login authentication](https://docs.cloud.google.com/compute/docs/oslogin)
+
+### Verify Intel MPI on the head
+
+The standalone SSH test deletes its workers. To check actual MPI data
+exchange, the following alternative runs the same checks and a two-rank
+[Intel MPI Benchmarks PingPong test](https://www.intel.com/content/www/us/en/docs/mpi-library/user-guide-benchmarks/2021-8/command-line-control.html)
+on one pair of **billable workers**.
+Run from the updated repository root on the head with the same Python
+environment and `~/test.gcp` as above. Use the Intel MPI module installed
+on your system. The example assumes `IMB-MPI1` is available at the same
+path on the head and workers.
+
+```bash
+(
+  set -e
+  export CLOUD_PROVIDER=gcp
+  source cloudflow/workflows/mpi_fabric.sh
+  configure_mpi_fabric
+  module use -a /save/environments/modulefiles
+  module load intel/mpi/2021.13
+  configure_mpi_fabric
+  export I_MPI_DEBUG=1
+  command -v mpirun
+  command -v IMB-MPI1
+  python3 - <<'PY'
+import os
+import shutil
+import subprocess
+from cloudflow.cluster.ClusterFactory import ClusterFactory
+from cloudflow.cluster.test_gcp import check_workers
+
+cluster = ClusterFactory().cluster(os.path.expanduser('~/test.gcp'))
+if cluster.platform != 'GCP' or cluster.nodeCount != 2 or cluster.PPN != 1:
+    raise SystemExit('Use two GCP workers with PPN set to 1')
+try:
+    cluster.start()
+    check_workers(cluster)
+    subprocess.run(['mpirun', '-launcher', 'ssh', '-hosts', cluster.getHostsCSV(),
+                    '-np', '2', '-ppn', '1', shutil.which('IMB-MPI1'),
+                    '-msglog', '3:10', 'PingPong'],
+                   check=True, timeout=120)
+finally:
+    print('Cleanup:', cluster.terminate())
+PY
+)
+```
+
+Confirm two different worker addresses, the TCP provider in Intel MPI's
+startup output, PingPong results, and successful deletion of both workers.
+If SSH works but MPI hangs, check both the VPC and guest firewall rules
+and any module overrides before starting a model. For external scripts
+and model-specific prerequisites see [CloudFlow](CLOUDFLOW.md#intel-mpi-on-cloud-workers).
 
 ## Testing after an approved deployment
 

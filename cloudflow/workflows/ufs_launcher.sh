@@ -23,16 +23,22 @@ export SKIPCOMPILE=${4:-"NO"}
 export HOSTS=${5:-localhost}
 export NPROCS=${6:-$nprocs}
 
+source "$(dirname "${BASH_SOURCE[0]}")/mpi_fabric.sh" || exit 1
+
 # PPN conflicts and gets changed by rt.sh system
 export CFPPN=${7:-$nprocs}
+if [[ $CLOUD_PROVIDER == gcp ]]; then
+  configure_mpi_fabric
+  export dprefix=/mnt/nfs/fs1
+else
+  export dprefix=/mnt/efs/fs1
+  export CFPPN=24
+fi
 if [[ $HOSTS =~ 'localhost' ]]; then
   export CFPPN=$NPROCS
-else
-  export CFPPN=24
 fi
 
 export DISKNM=/com/ufs-weather-model/RT
-export dprefix=/mnt/efs/fs1
 export STMP=$PTMP
 
 cd $SAVEDIR/ufs-weather-model/tests || exit 1
