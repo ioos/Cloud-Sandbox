@@ -796,21 +796,22 @@ build_spack-environment () {
 
   spack add "petsc+mpi %${COMPILER}"
 
-#  # NCEPLIBS
+  # NCEPLIBS
   package_list='
-'
+    prod-util
+    wgrib2
+    bacio
+    bufr
+    g2
+    nemsio
+    sigio
+    w3emc
+    w3nco
+    grib-util
+    libpng
+    jasper
+  '
 
-#    prod-util
-#    bacio
-#    bufr
-#    g2
-#    nemsio
-#    sigio
-#    w3emc
-#    w3nco
-#    grib-util
-#  '
-#
   for package in $package_list
   do
     echo "Package: $package"
@@ -1187,6 +1188,7 @@ install_nceplibs-spack () {
 
     package_list='
       prod-util
+      wgrib2
       bacio
       bufr
       g2
@@ -1195,6 +1197,8 @@ install_nceplibs-spack () {
       w3emc
       w3nco
       grib-util
+      libpng
+      jasper
     '
 
     for package in $package_list

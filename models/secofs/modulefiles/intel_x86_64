@@ -31,9 +31,8 @@ module load intel/tbb/2021.13
 module load intel/mkl/2024.2
 module load intel/mpi/2021.13
 
-module load netcdf-fortran/4.6.2-intel-oneapi-compilers-2024.2.1-qf6u5b4
-
-# module load intel-oneapi-mpi/2021.12.1-intel-2021.9.0-6nra3z4
+#module load netcdf-fortran/4.6.2-intel-oneapi-compilers-2024.2.1-qf6u5b4
+module load netcdf-fortran/4.6.2-intel-oneapi-compilers-2024.2.1-gc5wbbk
 
 setenv MPI_INC "$env(I_MPI_ROOT)/include"
 
@@ -66,5 +65,4 @@ setenv NETCDFC $netcdfc
 # setenv LD_LIBRARY_PATH "$env(NETCDF)/lib:$LD_LIBRARY_PATH
 prepend-path LD_LIBRARY_PATH "$env(NETCDF)/lib"
 prepend-path LD_LIBRARY_PATH "$env(NETCDFC)/lib"
-
 

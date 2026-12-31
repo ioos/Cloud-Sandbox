@@ -16,7 +16,8 @@ fi
 
 cd ${DATA_DIR}/secofs || exit 1
 
-aws s3 cp s3://ioos-sandbox-use2/public/secofs/$DATAFILE .
+# aws s3 cp s3://ioos-sandbox-use2/public/secofs/$DATAFILE .
+wget https://ioos-sandbox-use2.s3.us-east-2.amazonaws.com/public/secofs/$DATAFILE
 tar -xvf $DATAFILE
 
 # Extracts to ./20171201

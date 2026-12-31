@@ -1,0 +1,15 @@
+{
+  "MODEL"     : "SCHISM",
+  "JOBTYPE"   : "schism_hindcast",
+  "APP"       : "secofs",
+  "CDATE"     : "20171201",
+  "RNDAY"     : "1",
+  "HH"        : "00",
+  "COMROT"    : "/com/patrick_tripp_tetratech_com/secofs",
+  "SAVEDIR"   : "/save/patrick_tripp_tetratech_com/schism",
+  "PTMP"      : "/ptmp/patrick_tripp_tetratech_com/secofs",
+  "NML_IN"    : "auto",
+  "NML_TMPL"  : "/save/patrick_tripp_tetratech_com/Cloud-Sandbox/cloudflow/job/templates/secofs_hotstart.param.nml.in",
+  "EXEC"      : "/save/patrick_tripp_tetratech_com/schism/bin/pschism_IOOSSB_PREC_EVAP_BLD_STANDALONE_TVD-VL",
+  "NSCRIBES"  : "1"
+}

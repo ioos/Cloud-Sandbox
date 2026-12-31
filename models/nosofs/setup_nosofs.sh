@@ -48,7 +48,7 @@ cd $MODEL_DIR/sorc
 
 echo "The build scripts can be modified to only build specific models."
 ./build.sh
-
+exit
 
 
 # Obtain the fixed field files

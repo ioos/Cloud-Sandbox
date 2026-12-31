@@ -1,0 +1,20 @@
+{
+  "platform": "GCP",
+  "project_id": "gcp-ioos-sandbox",
+  "region": "us-east1",
+  "zone": "us-east1-b",
+  "nodeType": "c2d-standard-8",
+  "PPN": 8,
+  "nodeType_h4d": "h4d-standard-192",
+  "nodeCount": 2,
+  "image_id": "projects/gcp-ioos-sandbox/global/images/ioos-cloud-sandbox-20261222-01-52-node",
+  "subnet_id": "projects/gcp-ioos-sandbox/regions/us-east1/subnetworks/rocky10-headnode-subnet",
+  "worker_tag": "rocky10-headnode-worker",
+  "tags": [
+    { "Key": "Name", "Value": "secofs-cluster" },
+    { "Key": "Project", "Value": "IOOS-Cloud-Sandbox" }
+  ],
+  "minutes_max": 60,
+  "vm_retry_delay": 30,
+  "vm_max_retries": 3
+}

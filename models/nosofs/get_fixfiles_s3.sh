@@ -8,6 +8,9 @@
 fixdirs='
 shared
 cbofs
+'
+
+morefix='
 ciofs
 dbofs
 gomofs
